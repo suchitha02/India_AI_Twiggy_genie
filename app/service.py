@@ -7,7 +7,7 @@ from functools import wraps
 
 from sqlalchemy import update
 
-from . import rules
+from . import auth, rules
 from .db import Audit, Cart, Confirmation, Dish, Order, Restaurant, User, session
 from .rules import Refused
 
@@ -215,6 +215,43 @@ def clear_cart(user_id: int) -> dict:
         return _view(s, cart, s.get(User, user_id))
 
 
+# ---------- profile (REST only: no MCP tool reads or changes it) ----------
+
+def _profile_dict(user: User, cart: Cart) -> dict:
+    return {"email": user.email, "diet": user.diet, "allergens": user.allergens, "city": user.city,
+            "budget": user.budget, "address": user.address, "chat_allergens": cart.extra_allergens}
+
+
+def get_profile(user_id: int) -> dict:
+    with session() as s:
+        return _profile_dict(s.get(User, user_id), s.get(Cart, user_id))
+
+
+@audited
+def update_profile(user_id: int, diet: str, allergens: list, city: str, budget: int, address: str) -> dict:
+    """Replace the whole profile, with the same checks as sign-up."""
+    with session() as s:
+        user, cart = s.get(User, user_id), _cart(s, user_id)
+        for name, value in auth.profile_fields(s, diet, allergens, city, budget, address).items():
+            setattr(user, name, value)
+        cart.version += 1  # cancels a waiting preview: it showed the old address and checks
+        return _profile_dict(user, cart)
+
+
+@audited
+def remove_chat_allergen(user_id: int, name: str) -> dict:
+    """The user, and only the user, removes an allergy they gave in chat. "nuts" removes
+    both peanut and tree_nut, the same way adding it added both."""
+    with session() as s:
+        cart = _cart(s, user_id)
+        names = rules.normalise_allergens([name])
+        if not set(names) & set(cart.extra_allergens):
+            raise Refused("NOT_FOUND", f"'{name}' is not one of your chat allergies")
+        cart.extra_allergens = [a for a in cart.extra_allergens if a not in names]
+        cart.version += 1  # cancels a waiting preview: it showed the old allergy checks
+        return _profile_dict(s.get(User, user_id), cart)
+
+
 # ---------- ordering ----------
 
 def _validate(s, user: User, cart: Cart) -> tuple[dict, int, list[str]]:
@@ -279,7 +316,7 @@ def place_order(user_id: int, confirmation_id: str) -> dict:
         if confirmation.expires_at < time.time():
             raise Refused("CONFIRMATION_EXPIRED", "Confirmation expired. Call preview_order again.")
         if confirmation.cart_version != cart.version:
-            raise Refused("CART_CHANGED", "Cart changed since the preview. Call preview_order again.")
+            raise Refused("CART_CHANGED", "Cart or profile changed since the preview. Call preview_order again.")
         view, eta, _ = _validate(s, user, cart)
         if view["total"] != confirmation.total:
             raise Refused("PRICE_CHANGED", "Total changed since the preview. Call preview_order again.")

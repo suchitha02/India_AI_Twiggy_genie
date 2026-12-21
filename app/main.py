@@ -90,6 +90,15 @@ class Profile(BaseModel):
     address: str = ""
 
 
+class ProfileEdit(BaseModel):
+    """Every field is required: with defaults, a partial body would quietly reset the rest."""
+    diet: str
+    allergens: list[str]
+    city: str
+    budget: int = Field(gt=0)
+    address: str
+
+
 class Signup(Profile):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     password: str = Field(min_length=8)
@@ -140,6 +149,21 @@ def signup(body: Signup):
 @app.post("/api/login", dependencies=[Depends(rate_limit)])
 def log_in(body: Login):
     return {"token": auth.login(body.email, body.password)}
+
+
+@app.get("/api/profile")
+def profile(user=Depends(current_user)):
+    return service.get_profile(user)
+
+
+@app.put("/api/profile")
+def edit_profile(body: ProfileEdit, user=Depends(current_user)):
+    return service.update_profile(user, **body.model_dump())
+
+
+@app.delete("/api/profile/chat-allergens/{name}")
+def remove_chat_allergen(name: str, user=Depends(current_user)):
+    return service.remove_chat_allergen(user, name)
 
 
 @app.get("/api/restaurants")

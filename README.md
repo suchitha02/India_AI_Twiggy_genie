@@ -73,12 +73,13 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 
 | Requirement | Status |
 | --- | --- |
-| M1 sign up, log in, profile | API done; profile editing and UI pending |
+| M1 sign up, log in, profile | API done, including profile editing and removing a chat allergy; UI pending |
 | M2 commerce API and simulator | Done |
 | M3 MCP server | Done, tested with the official Python client |
 | M4 Genie agent and web app | Agent loop and terminal chat done; web UI pending |
 | M5 guardrails | Done in the backend |
 | M6 evals | Pending |
+| G1 streaming | Not done. Planned: tool-call events streamed to the page. Word-by-word text streaming is a separate later step, not done |
 | Deployment, ARCHITECTURE.md | Pending |
 
 ## AI usage log
@@ -95,3 +96,4 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 21 Dec | Claude | Genie conversation: code-written option lists (show_options) and code-handled picks ("the second one"); the model never sees the confirmation id; interface talk ("tap Confirm") removed from replies; new prompt for suggestions and clarifying questions. 31 test cases. A live run found the model re-adding a picked dish (2 x); code now refuses that | _fill in_ |
 | 21 Dec | Claude | Fixed 3 issues from a live chat: the model may call clear_cart only when the user's message asks to clear the cart (not when it says "don't clear"), and a dish from another restaurant now gets a code-written reply that keeps the cart; a reply with a preview is written by code (the model had invented a "Preview ID"); show_options refuses dishes already shown. Also found MCP refusal codes were never parsed (prefix text), fixed. 23 new test cases, failing first. Not yet re-run against live Gemini | _fill in_ |
 | 21 Dec | Claude | Fixed a live "something went wrong": a TLS connect error to Gemini was an httpx2 error, which llm.py did not catch (it caught httpx and OSError; google-genai uses httpx2). Now connection errors and timeouts are retried once, then give the "could not reach" message. Added httpx2 and pydantic to requirements.txt (imported directly, were only installed through other packages). 4 tests, failing first; not re-run against a real network failure | _fill in_ |
+| 21 Dec | Claude | Profile API: GET and PUT /api/profile (PUT needs every field, so a partial body cannot wipe allergies) and DELETE /api/profile/chat-allergens/{name}. REST only, not MCP. Any profile change, including removing a chat allergy, cancels a waiting preview (its old id is refused). 16 tests, failing first | _fill in_ |
