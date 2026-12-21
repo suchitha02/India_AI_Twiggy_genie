@@ -313,10 +313,15 @@ def test_remove_ui_talk(text, kept):
     assert genie.remove_ui_talk(text) == kept
 
 
+def test_a_refusal_code_from_mcp_reaches_genie(person):
+    """Found 21 Dec: MCP prefixes the refusal with "Error executing tool ...", so the code was lost."""
+    result = chat(person(), "add D9999", Script(calls(("add_to_cart", {"dish_id": "D9999"})), says("No.")))
+    assert result["tool_calls"][0]["result"]["error"]["code"] == "NOT_FOUND"
+
+
 def test_reply_loses_ui_talk(person):
-    result = chat(person(), "one D0001",
-                  Script(ADD_AND_PREVIEW, says("Here it is. Tap the Confirm button to order.")))
-    assert result["reply"] == "Here it is."
+    result = chat(person(), "hi", Script(says("Hello. Tap the Confirm button to order.")))
+    assert result["reply"] == "Hello."
 
 
 def test_reply_that_is_only_ui_talk_gets_a_plain_line(person):
@@ -423,3 +428,91 @@ def test_unexpected_error_is_not_a_500(base_url, person, monkeypatch):
                           json={"conversation_id": "web-2", "message": "show me the preview"},
                           headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200 and "went wrong" in response.json()["reply"]
+
+
+# ---------- live test, 21 Dec: clear_cart only when asked ----------
+
+@pytest.mark.parametrize("text,asked", [
+    ("clear my cart", True), ("Empty the cart please", True), ("remove the cart", True),
+    ("clear cart", True), ("clear my cart and add the biryani", True),
+    ("show me other suggestions", False), ("something else", False),
+    ("remove paneer from my cart", False), ("remove the paneer", False),
+    # negated: the user is asking us NOT to clear
+    ("don't clear my cart", False), ("do not empty the cart", False), ("Dont clear the cart!", False),
+    ("please don’t remove my cart", False), ("never clear my cart", False),
+    ("don't ever clear the cart", False),
+    ("don't add more, clear my cart", True),  # the "don't" is about something else
+])
+def test_asks_to_clear(text, asked):
+    assert genie.asks_to_clear(text) is asked
+
+
+def test_model_cannot_clear_the_cart_unasked(person):
+    who = person()
+    chat(who, "one D0001", Script(ADD_AND_PREVIEW, says("Ready.")))
+    result = chat(who, "show me other suggestions",
+                  Script(calls(("clear_cart", {})), says("Cleared it.")))
+    assert result["tool_calls"][0]["result"]["error"]["code"] == "NOT_ASKED"
+    assert [l["dish_id"] for l in service.view_cart(who[0])["lines"]] == ["D0001"]
+
+
+def test_model_may_clear_the_cart_when_asked(person):
+    who = person()
+    chat(who, "one D0001", Script(ADD_AND_PREVIEW, says("Ready.")))
+    chat(who, "please clear my cart", Script(calls(("clear_cart", {})), says("Cleared.")))
+    assert service.view_cart(who[0])["lines"] == []
+
+
+def two_restaurants(user_id):
+    """Two dishes from restaurant A and two from restaurant B, from a real search."""
+    a, b = [r for r in service.search(user_id) if len(r["dishes"]) >= 2][:2]
+    return a, b
+
+
+def test_picking_a_dish_from_another_restaurant_keeps_the_cart(person):
+    who = person()
+    a, b = two_restaurants(who[0])
+    service.add_to_cart(who[0], a["dishes"][0]["id"])
+    ids = [b["dishes"][0]["id"], b["dishes"][1]["id"]]
+    chat(who, "something else", Script(calls(("search_restaurants", {})),
+                                       calls(("show_options", {"dish_ids": ids})), says("Here.")))
+    result = chat(who, "1", Script())  # code answers; the model is not asked
+    assert a["name"] in result["reply"] and b["dishes"][0]["name"] in result["reply"]
+    assert "clear my cart and add" in result["reply"]
+    assert [l["dish_id"] for l in service.view_cart(who[0])["lines"]] == [a["dishes"][0]["id"]]
+
+
+def test_model_adding_from_another_restaurant_gets_a_code_reply(person):
+    who = person()
+    a, b = two_restaurants(who[0])
+    service.add_to_cart(who[0], a["dishes"][0]["id"])
+    model = Script(calls(("add_to_cart", {"dish_id": b["dishes"][0]["id"]})), says("I swapped it."))
+    result = chat(who, f"add {b['dishes'][0]['name']}", model)
+    assert "swapped" not in result["reply"] and "clear my cart and add" in result["reply"]
+    assert a["name"] in result["reply"]
+    assert [l["dish_id"] for l in service.view_cart(who[0])["lines"]] == [a["dishes"][0]["id"]]
+
+
+# ---------- live test, 21 Dec: the model invented a "Preview ID" ----------
+
+def test_reply_with_a_preview_is_written_by_code(person):
+    who = person()
+    result = chat(who, "one D0001",
+                  Script(ADD_AND_PREVIEW, says("Preview ID: PRV-123. Total Rs 1.")))
+    assert result["reply"] == genie.PREVIEW_REPLY and result["preview"]
+    assert "PRV-123" not in json.dumps(genie.conversations[(who[0], "c1")].messages, default=str)
+
+
+# ---------- live test, 21 Dec: "something else" repeated dishes ----------
+
+def test_options_never_repeat_dishes_already_shown(person):
+    who = person()
+    chat(who, "suggest something", show_three(who[0]))
+    found = list(genie.conversations[(who[0], "c1")].found)
+    shown, fresh = found[:3], found[3:5]
+    model = Script(calls(("show_options", {"dish_ids": [shown[0], fresh[0]]})),
+                   calls(("show_options", {"dish_ids": fresh})), says("Two new ones."))
+    result = chat(who, "something else", model)
+    assert result["tool_calls"][0]["result"]["error"]["code"] == "ALREADY_SHOWN"
+    assert result["options"]
+    assert [d["id"] for d in genie.conversations[(who[0], "c1")].options] == fresh
