@@ -67,6 +67,27 @@ def test_closed_restaurant(make_user):
     refused("RESTAURANT_CLOSED", service.add_to_cart, make_user(city=closed.city), dish.id)
 
 
+def test_menu_of_closed_restaurant_is_not_orderable(make_user):
+    with session() as s:
+        closed = s.query(Restaurant).filter(Restaurant.is_open.is_(False)).first()
+    dishes = service.menu(make_user(city=closed.city), closed.id)["dishes"]
+    assert dishes and not any(d["orderable"] for d in dishes)
+    assert all("closed" in " ".join(d["blocked_reasons"]) for d in dishes)
+
+
+def test_menu_outside_my_city_is_not_orderable(make_user):
+    mumbai_dish = find(city="Mumbai", veg_type=lambda v: v == "veg", allergens=lambda a: not a)
+    dishes = service.menu(make_user(city="Bengaluru"), mumbai_dish.restaurant_id)["dishes"]
+    assert not any(d["orderable"] for d in dishes)
+    assert all("not Bengaluru" in " ".join(d["blocked_reasons"]) for d in dishes)
+
+
+def test_menu_safe_dish_at_open_restaurant_is_orderable(make_user):
+    safe = find(veg_type=lambda v: v == "veg", allergens=lambda a: not a)
+    dishes = service.menu(make_user(), safe.restaurant_id)["dishes"]
+    assert next(d for d in dishes if d["id"] == safe.id)["orderable"]
+
+
 def test_stated_limit_blocks_and_leaves_cart_unchanged(make_user):
     user = make_user()
     with pytest.raises(Refused) as e:

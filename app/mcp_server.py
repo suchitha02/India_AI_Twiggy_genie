@@ -40,7 +40,8 @@ def search_restaurants(ctx: Context, query: str = "", cuisine: str = "", veg_onl
 
 @mcp.tool()
 def get_menu(ctx: Context, restaurant_id: str) -> Menu:
-    """Full menu, with the reason for any dish this user cannot order."""
+    """Full menu, with the reason for any dish this user cannot order
+    (unsafe for them, restaurant closed, or outside their city)."""
     return Menu(**call(ctx, service.menu, restaurant_id))
 
 

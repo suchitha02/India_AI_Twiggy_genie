@@ -129,9 +129,14 @@ def menu(user_id: int, restaurant_id: str) -> dict:
         if not restaurant:
             raise Refused("NOT_FOUND", f"No restaurant {restaurant_id}")
         excluded = _excluded(user, cart.extra_allergens if cart else [])
+        try:
+            _check_restaurant(user, restaurant)  # the same open and city checks as add_to_cart
+            restaurant_problems = []
+        except Refused as e:
+            restaurant_problems = [e.message]
         dishes = []
         for dish in s.query(Dish).filter(Dish.restaurant_id == restaurant_id).order_by(Dish.id):
-            problems = rules.dish_problems(dish, user.diet, excluded)
+            problems = restaurant_problems + rules.dish_problems(dish, user.diet, excluded)
             dishes.append(_dish_dict(dish) | {"orderable": not problems, "blocked_reasons": problems})
         return {"id": restaurant.id, "name": restaurant.name, "city": restaurant.city,
                 "open_now": rules.is_open(restaurant), "open_hours": restaurant.open_hours,
