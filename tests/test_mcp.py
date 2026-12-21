@@ -12,6 +12,7 @@ import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from app import auth
 from app.main import app
 
 REQUIRED = {"search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order",
@@ -35,6 +36,31 @@ def base_url():
 
 def test_no_token_is_401(base_url):
     assert httpx.post(f"{base_url}/mcp", json={}).status_code == 401
+
+
+def test_slow_token_lookup_does_not_block_other_requests(monkeypatch):
+    """The /mcp token check reads the database. It must run off the event loop,
+    so a slow database does not stall every other request."""
+    def slow_lookup(_authorization):
+        time.sleep(0.6)  # pretend the database is slow
+        return None
+
+    monkeypatch.setattr(auth, "user_id_for", slow_lookup)
+
+    async def run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            start = time.perf_counter()
+            mcp_call = asyncio.create_task(
+                client.post("/mcp", json={}, headers={"Authorization": "Bearer x"}))
+            await asyncio.sleep(0.05)  # let the /mcp request reach the slow lookup
+            health = await client.get("/health")
+            waited = time.perf_counter() - start
+            assert health.status_code == 200
+            assert waited < 0.4, f"/health waited {waited:.2f}s behind the token lookup"
+            assert (await mcp_call).status_code == 401
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])  # new stateless spec and older clients

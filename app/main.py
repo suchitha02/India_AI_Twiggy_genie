@@ -5,6 +5,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
@@ -39,9 +40,13 @@ def refused(_request, e: Refused):
 
 @app.middleware("http")
 async def require_token_for_mcp(request: Request, call_next):
-    if request.url.path.rstrip("/") == "/mcp" and auth.user_id_for(request.headers.get("authorization")) is None:
-        return JSONResponse({"code": "UNAUTHORIZED", "message": "Send Authorization: Bearer <token>"},
-                            401, headers={"WWW-Authenticate": "Bearer"})
+    if request.url.path.rstrip("/") == "/mcp":
+        # The lookup reads the database, which blocks; run it in a worker thread so a slow
+        # database does not stop the server answering everyone else meanwhile.
+        user_id = await run_in_threadpool(auth.user_id_for, request.headers.get("authorization"))
+        if user_id is None:
+            return JSONResponse({"code": "UNAUTHORIZED", "message": "Send Authorization: Bearer <token>"},
+                                401, headers={"WWW-Authenticate": "Bearer"})
     return await call_next(request)
 
 
