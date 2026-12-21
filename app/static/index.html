@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twiggy Genie</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <!-- Our own mark: a bowl with steam and a sparkle -->
+      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+        <circle cx="20" cy="20" r="20" fill="#FFC233"/>
+        <path d="M8 21h24a12 12 0 0 1-24 0z" fill="#3A1D0E"/>
+        <path d="M15 17c-2-3 2-4 0-7M21 17c-2-3 2-4 0-7" stroke="#3A1D0E" stroke-width="2"
+              fill="none" stroke-linecap="round"/>
+        <path d="M29 7l1.2 2.8L33 11l-2.8 1.2L29 15l-1.2-2.8L25 11l2.8-1.2z" fill="#CC3510"/>
+      </svg>
+      <span>Twiggy Genie</span>
+    </div>
+    <div class="user" id="user-bar" hidden>
+      <span id="user-email"></span>
+      <button id="logout" type="button" class="ghost">Log out</button>
+    </div>
+    <svg class="wave" viewBox="0 0 1200 40" preserveAspectRatio="none" aria-hidden="true">
+      <path d="M0,20 Q50,0 100,20 T200,20 T300,20 T400,20 T500,20 T600,20 T700,20 T800,20
+               T900,20 T1000,20 T1100,20 T1200,20 V40 H0 Z"/>
+    </svg>
+  </header>
+
+  <main>
+    <!-- ================= Signed out ================= -->
+    <section id="auth" hidden>
+      <div class="block hero">
+        <div class="wrap hero-grid">
+          <div class="hero-text">
+            <p class="eyebrow">Your food genie</p>
+            <h1>Order food you can <span class="highlight">trust.</span></h1>
+            <p class="lead">Just say what you feel like eating. Genie finds it, checks your diet,
+              allergies and budget, and shows you the order before anything happens.</p>
+          </div>
+
+          <div class="card auth-card">
+            <div class="tabs" role="tablist" aria-label="Log in or sign up">
+              <button type="button" role="tab" id="tab-login" aria-controls="login-form"
+                      aria-selected="true">Log in</button>
+              <button type="button" role="tab" id="tab-signup" aria-controls="signup-form"
+                      aria-selected="false">Sign up</button>
+            </div>
+
+            <form id="login-form" role="tabpanel" aria-labelledby="tab-login" novalidate>
+              <label>Email <input name="email" type="email" autocomplete="email" required></label>
+              <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+              <button type="submit" class="primary">Log in</button>
+              <p class="message" role="status"></p>
+            </form>
+
+            <form id="signup-form" role="tabpanel" aria-labelledby="tab-signup" novalidate hidden>
+              <label>Email <input name="email" type="email" autocomplete="email" required></label>
+              <label>Password <span class="hint">at least 8 characters</span>
+                <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+              <fieldset class="profile-fields"></fieldset>
+              <button type="submit" class="primary">Create account</button>
+              <p class="message" role="status"></p>
+            </form>
+          </div>
+        </div>
+        <svg class="wave" viewBox="0 0 1200 40" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0,20 Q50,0 100,20 T200,20 T300,20 T400,20 T500,20 T600,20 T700,20 T800,20
+                   T900,20 T1000,20 T1100,20 T1200,20 V40 H0 Z"/>
+        </svg>
+      </div>
+
+      <div class="block features">
+        <div class="wrap">
+          <h2>Why Genie?</h2>
+          <div class="feature-grid">
+            <div class="feature">
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M24 4l16 6v12c0 10-7 18-16 22C15 40 8 32 8 22V10z"/>
+                <path d="M17 24l5 5 9-10"/>
+              </svg>
+              <h3>Allergy safe</h3>
+              <p>Tell Genie once. Dishes with your allergens never reach your cart.</p>
+            </div>
+            <div class="feature">
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <circle cx="24" cy="24" r="19"/>
+                <path d="M17 15h14M17 21h14M22 15c6 0 6 9 0 9h-5l11 10"/>
+              </svg>
+              <h3>Budget aware</h3>
+              <p>Genie keeps to your budget, and asks again before any order above Rs 2000.</p>
+            </div>
+            <div class="feature">
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <rect x="7" y="7" width="34" height="34" rx="8"/>
+                <path d="M15 25l6 6 12-14"/>
+              </svg>
+              <h3>You confirm every order</h3>
+              <p>Genie shows a full preview first. Nothing is ordered until you say yes.</p>
+            </div>
+          </div>
+        </div>
+        <svg class="wave" viewBox="0 0 1200 40" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0,20 Q50,0 100,20 T200,20 T300,20 T400,20 T500,20 T600,20 T700,20 T800,20
+                   T900,20 T1000,20 T1100,20 T1200,20 V40 H0 Z"/>
+        </svg>
+      </div>
+    </section>
+
+    <!-- ================= Signed in ================= -->
+    <section id="home" hidden>
+      <div class="wrap home">
+        <div class="column">
+          <form id="profile-form" class="card" novalidate>
+            <h2>Your profile</h2>
+            <fieldset class="profile-fields"></fieldset>
+            <div class="actions">
+              <button type="submit" class="primary">Save profile</button>
+              <p class="message" role="status"></p>
+            </div>
+          </form>
+
+          <div class="card">
+            <h2>Added during chat</h2>
+            <p class="muted">Allergies you mentioned to Genie. They are kept out of every order until you
+              remove them here.</p>
+            <ul id="chat-allergens" class="chips"></ul>
+            <p class="message" role="status" id="chat-allergens-message"></p>
+          </div>
+        </div>
+
+        <div class="column">
+          <div class="card placeholder">
+            <h2>Chat with Genie</h2>
+            <p class="muted">Coming in the next step.</p>
+          </div>
+          <div class="card placeholder">
+            <h2>Your cart</h2>
+            <p class="muted">Your cart will appear here, live.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- The profile fields, copied into both the sign-up and the profile form -->
+  <template id="profile-template">
+    <div class="field">
+      <span class="field-label">Diet</span>
+      <div class="pills" role="radiogroup" aria-label="Diet"></div>
+    </div>
+    <div class="field">
+      <span class="field-label">Your profile allergies</span>
+      <div class="chips toggles" role="group" aria-label="Your profile allergies"></div>
+    </div>
+    <div class="row">
+      <label>City <select name="city" required></select></label>
+      <label>Usual budget (Rs) <input name="budget" type="number" min="1" step="1" inputmode="numeric" required></label>
+    </div>
+    <label>Address <input name="address" autocomplete="street-address"></label>
+  </template>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

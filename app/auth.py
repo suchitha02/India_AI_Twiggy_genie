@@ -70,3 +70,10 @@ def user_id_for(authorization: str | None) -> int | None:
     with session() as s:
         row = s.get(Token, hashlib.sha256(token.strip().encode()).hexdigest())
         return row.user_id if row and row.expires_at > time.time() else None
+
+
+def logout(authorization: str) -> None:
+    """Delete this token, so it stops working everywhere (REST and /mcp)."""
+    token = authorization.partition(" ")[2].strip()
+    with session() as s:
+        s.query(Token).filter(Token.token_hash == hashlib.sha256(token.encode()).hexdigest()).delete()

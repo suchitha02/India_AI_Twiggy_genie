@@ -8,7 +8,7 @@ Food ordering for any MCP client, with allergy, diet and budget rules enforced i
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
 uvicorn app.main:app --reload
-python -m pytestpython -m uvicorn app.main:app --reload
+python -m pytest
 ```
 
 SQLite is used unless `DATABASE_URL` is set (see `.env.example`; `.env` is not loaded
@@ -73,7 +73,7 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 
 | Requirement | Status |
 | --- | --- |
-| M1 sign up, log in, profile | API done, including profile editing and removing a chat allergy; UI pending |
+| M1 sign up, log in, profile | Done: API and web page (sign up, log in, log out, profile form, remove a chat allergy) |
 | M2 commerce API and simulator | Done |
 | M3 MCP server | Done, tested with the official Python client |
 | M4 Genie agent and web app | Agent loop and terminal chat done; web UI pending |
@@ -97,3 +97,4 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 21 Dec | Claude | Fixed 3 issues from a live chat: the model may call clear_cart only when the user's message asks to clear the cart (not when it says "don't clear"), and a dish from another restaurant now gets a code-written reply that keeps the cart; a reply with a preview is written by code (the model had invented a "Preview ID"); show_options refuses dishes already shown. Also found MCP refusal codes were never parsed (prefix text), fixed. 23 new test cases, failing first. Not yet re-run against live Gemini | _fill in_ |
 | 21 Dec | Claude | Fixed a live "something went wrong": a TLS connect error to Gemini was an httpx2 error, which llm.py did not catch (it caught httpx and OSError; google-genai uses httpx2). Now connection errors and timeouts are retried once, then give the "could not reach" message. Added httpx2 and pydantic to requirements.txt (imported directly, were only installed through other packages). 4 tests, failing first; not re-run against a real network failure | _fill in_ |
 | 21 Dec | Claude | Profile API: GET and PUT /api/profile (PUT needs every field, so a partial body cannot wipe allergies) and DELETE /api/profile/chat-allergens/{name}. REST only, not MCP. Any profile change, including removing a chat allergy, cancels a waiting preview (its old id is refused). 16 tests, failing first | _fill in_ |
+| 21 Dec | Claude | Web page step 2: app/static index.html, app.js, style.css served at /; sign up, log in, log out (POST /api/logout deletes the token), profile form, remove a chat allergy (starts a new chat id). GET /api/options gives the form choices from the server's own lists. Data shown with textContent only; CSP header. 8 tests; error messages checked against real server replies. Then a redesign (look only): Log in / Sign up tabs, diet pills and allergy chips (real radio buttons and checkboxes, so the keyboard works), header with user and log out, two columns on wide screens, busy buttons, a visible Saved. Found and fixed with headless Edge screenshots at 390 and 1280 px: hidden sections showing, and overflow on phones. Then a bold food-brand restyle (look only): Anton and Barlow fonts saved in app/static/fonts with their OFL licences (the CSP allows only our own files), tomato, mango, cream and brown colours with WCAG contrast checked (lowest pair used for text: 4.72), full-width blocks with wavy edges, a hero with three feature columns, chunky buttons; our own SVG logo, no photos (the badge, dots and plate shape were removed after review). 1 test for the fonts | _fill in_ |

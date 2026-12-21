@@ -1,16 +1,19 @@
 """Web app: REST commerce API plus the MCP endpoint at /mcp."""
 import os
 import time
+from pathlib import Path
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 
-from . import auth, genie, service
+from . import auth, genie, rules, service
+from .db import Restaurant, session
 from .mcp_server import mcp
 from .rules import Refused
 from .seed import seed
@@ -134,6 +137,31 @@ def health():
     return {"ok": True}
 
 
+# ---------- the web page ----------
+
+STATIC = Path(__file__).parent / "static"
+# Only our own script and style files may run or load on the page: no inline scripts.
+PAGE_HEADERS = {"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+                "X-Content-Type-Options": "nosniff"}
+
+
+@app.get("/", include_in_schema=False)
+def page():
+    return FileResponse(STATIC / "index.html", headers=PAGE_HEADERS)
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/api/options")
+def options():
+    """The choices for the sign-up and profile forms, from the same lists the server checks."""
+    with session() as s:
+        cities = sorted({row.city for row in s.query(Restaurant.city)})
+    diets = [d for d in ("veg", "jain", "eggetarian", "nonveg") if d in rules.DIETS]
+    return {"diets": diets, "allergens": sorted(rules.ALLERGENS), "cities": cities}
+
+
 @app.post("/api/eval/token", dependencies=[Depends(rate_limit)])
 def eval_token(profile: Profile):
     """Test hook from the brief: a fresh user with this profile."""
@@ -149,6 +177,12 @@ def signup(body: Signup):
 @app.post("/api/login", dependencies=[Depends(rate_limit)])
 def log_in(body: Login):
     return {"token": auth.login(body.email, body.password)}
+
+
+@app.post("/api/logout")
+def log_out(user=Depends(current_user), authorization: str = Header()):
+    auth.logout(authorization)
+    return {"ok": True}
 
 
 @app.get("/api/profile")

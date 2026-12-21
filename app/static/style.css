@@ -1,0 +1,381 @@
+/* Twiggy Genie: a bold, playful food look. Phone first; two columns from 900px wide.
+   Fonts are our own files (the CSP allows only our files): Anton for headings, Barlow for text.
+   Colour contrast (WCAG): cream on tomato 4.72, white on tomato 5.14, brown on mango 9.56,
+   brown on cream 14.15, tomato-dark on mango 4.95, muted brown on cream 7.15. */
+
+@font-face { font-family: "Anton"; src: url("/static/fonts/Anton-Regular.ttf") format("truetype");
+             font-weight: 400; font-display: swap; }
+@font-face { font-family: "Barlow"; src: url("/static/fonts/Barlow-Regular.ttf") format("truetype");
+             font-weight: 400; font-display: swap; }
+@font-face { font-family: "Barlow"; src: url("/static/fonts/Barlow-SemiBold.ttf") format("truetype");
+             font-weight: 600; font-display: swap; }
+@font-face { font-family: "Barlow"; src: url("/static/fonts/Barlow-Bold.ttf") format("truetype");
+             font-weight: 700; font-display: swap; }
+
+:root {
+  --tomato: #CC3510;
+  --tomato-dark: #9A2408;
+  --mango: #FFC233;
+  --cream: #FFF4E0;
+  --white: #FFFFFF;
+  --brown: #3A1D0E;
+  --brown-soft: #6E4A35;
+  --success: #1E6B3A;
+  --success-soft: #E3F3E8;
+
+  --heading: "Anton", Impact, "Arial Narrow", sans-serif;
+  --body: "Barlow", system-ui, sans-serif;
+  --radius: 14px;
+  --line: 2px solid var(--brown);
+  --pop: 4px 4px 0 var(--brown);  /* the chunky offset shadow */
+  --focus: 0 0 0 4px var(--mango), 0 0 0 6px var(--brown);
+}
+
+* { box-sizing: border-box; }
+
+/* Our display rules must never show something the page has hidden. */
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font: 17px/1.5 var(--body);
+  color: var(--brown);
+  background: var(--cream);
+}
+
+h1, h2, h3 {
+  font-family: var(--heading);
+  font-weight: 400;
+  text-transform: uppercase;
+  line-height: 0.95;
+  letter-spacing: 0.01em;
+  margin: 0 0 0.75rem;
+}
+
+h2 { font-size: 1.6rem; }
+h3 { font-size: 1.35rem; }
+p { margin: 0 0 0.75rem; }
+.muted { color: var(--brown-soft); }
+.hint { color: var(--brown-soft); font-weight: 400; font-size: 0.9rem; }
+
+.wrap { max-width: 72rem; margin: 0 auto; padding: 0 1rem; }
+
+/* ---------- header (compact, always) ---------- */
+
+.topbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 1rem;
+  background: var(--tomato);
+  color: var(--cream);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--heading);
+  font-size: 1.4rem;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.logo { width: 2.25rem; height: 2.25rem; flex: none; }
+
+/* The header's wavy bottom edge, hanging over whatever block comes next */
+.topbar .wave { top: calc(100% - 1px); bottom: auto; height: 14px; fill: var(--tomato); transform: scaleY(-1); }
+
+.user { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+
+#user-email {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- full-width colour blocks with wavy bottoms ---------- */
+
+.block { position: relative; padding: 2.5rem 0 4rem; overflow: hidden; }
+
+.wave {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 100%;
+  height: 32px;
+}
+
+.hero { background: var(--mango); }
+.hero .wave { fill: var(--tomato); }        /* waves into the next block's colour */
+.features { background: var(--tomato); color: var(--cream); }
+.features .wave { fill: var(--cream); }
+
+/* ---------- hero (signed out) ---------- */
+
+.hero-grid { position: relative; display: grid; gap: 2rem; align-items: center; }
+
+.eyebrow {
+  display: inline-block;
+  padding: 0.2rem 0.8rem;
+  border: var(--line);
+  border-radius: 999px;
+  background: var(--cream);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.85rem;
+}
+
+.hero h1 { font-size: clamp(3.25rem, 11vw, 6.75rem); line-height: 1.02; margin: 0.75rem 0 1rem; }
+.highlight { color: var(--tomato-dark); }
+.lead { font-size: 1.15rem; max-width: 32rem; font-weight: 600; }
+
+.auth-card { position: relative; width: 100%; max-width: 28rem; }
+
+@media (min-width: 900px) {
+  .block { padding: 4rem 0 5.5rem; }
+  .hero-grid { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+  .auth-card { justify-self: end; }
+}
+
+/* ---------- features ---------- */
+
+.features h2 { font-size: clamp(2.5rem, 7vw, 4rem); text-align: center; margin-bottom: 2rem; }
+
+.feature-grid { display: grid; gap: 2rem; }
+
+@media (min-width: 900px) {
+  .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.feature { text-align: center; max-width: 20rem; margin: 0 auto; }
+
+.feature svg {
+  width: 4rem;
+  height: 4rem;
+  margin-bottom: 0.75rem;
+  fill: none;
+  stroke: var(--cream);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.feature p { font-size: 1.05rem; }
+
+/* ---------- signed in ---------- */
+
+.home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);  /* minmax(0, ...) lets a column shrink to the screen */
+  gap: 1.25rem;
+  padding-top: 1.5rem;
+  padding-bottom: 2rem;
+}
+
+.column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-content: start; }
+
+@media (min-width: 900px) {
+  .home { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
+}
+
+/* ---------- cards ---------- */
+
+.card {
+  background: var(--white);
+  border: var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--pop);
+  padding: 1.25rem;
+}
+
+.placeholder {
+  min-height: 9rem;
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+}
+
+/* ---------- tabs ---------- */
+
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin-bottom: 1.25rem;
+  border: var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.tabs [role="tab"] {
+  min-height: 46px;
+  border: 0;
+  background: var(--cream);
+  color: var(--brown);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tabs [role="tab"] + [role="tab"] { border-left: var(--line); }
+.tabs [role="tab"][aria-selected="true"] { background: var(--brown); color: var(--cream); }
+
+/* ---------- form fields ---------- */
+
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+label, .field { display: block; margin-bottom: 1rem; font-weight: 700; }
+.field-label { display: block; margin-bottom: 0.4rem; }
+
+input:not([type="radio"], [type="checkbox"]), select {
+  display: block;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.65rem 0.8rem;
+  font: inherit;
+  font-weight: 400;
+  color: var(--brown);
+  background: var(--white);
+  border: var(--line);
+  border-radius: 10px;
+}
+
+input:focus, select:focus { outline: none; box-shadow: var(--focus); }
+
+.row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; }
+
+/* ---------- pills (diet) and chips (allergies) ---------- */
+
+/* The real radio or checkbox stays on the page for the keyboard and screen readers;
+   it is only hidden from sight, and the span next to it is what you see. */
+.pills input, .toggles input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+
+.pills, .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pills label, .toggles label { margin: 0; font-weight: 600; }
+
+.pills span, .chips span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 42px;
+  padding: 0.35rem 0.95rem;
+  border: var(--line);
+  border-radius: 999px;
+  background: var(--white);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pills input:checked + span { background: var(--tomato); color: var(--white); box-shadow: 2px 2px 0 var(--brown); }
+.toggles input:checked + span { background: var(--mango); box-shadow: 2px 2px 0 var(--brown); }
+.toggles input:checked + span::before { content: "✓"; font-weight: 700; }
+
+.pills input:focus-visible + span, .toggles input:focus-visible + span { box-shadow: var(--focus); }
+
+/* A chat allergy: a chip with its own remove button */
+ul.chips { padding: 0; margin: 0 0 0.5rem; }
+.chips li { list-style: none; }
+.chips li span { cursor: default; padding-right: 0.3rem; background: var(--mango); font-weight: 600; }
+.chips .empty { color: var(--brown-soft); }
+
+.chips .remove {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--brown);
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.chips .remove:hover { background: var(--brown); color: var(--cream); }
+
+/* ---------- buttons ---------- */
+
+button { font: inherit; cursor: pointer; }
+button:focus-visible { outline: none; box-shadow: var(--focus); }
+
+.primary {
+  min-height: 50px;
+  padding: 0.55rem 1.5rem;
+  border: var(--line);
+  border-radius: 999px;
+  background: var(--tomato);
+  color: var(--white);
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  box-shadow: var(--pop);
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+
+.primary:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--brown); }
+.primary:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--brown); }
+.auth-card .primary { width: 100%; }
+
+.ghost {
+  min-height: 40px;
+  padding: 0.35rem 1rem;
+  border: 2px solid var(--cream);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cream);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ghost:hover { background: var(--cream); color: var(--tomato); }
+
+button:disabled { opacity: 0.75; cursor: wait; }
+
+/* Loading: a small spinner before the button's text */
+button[aria-busy="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 0.5rem;
+  vertical-align: -0.12em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- messages ---------- */
+
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem; }
+.actions .message { margin: 0; }
+
+.message { margin: 0.75rem 0 0; font-weight: 600; }
+.message:empty { display: none; }
+.message.error { color: var(--tomato-dark); }
+
+.message.success {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.9rem;
+  border: 2px solid var(--success);
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.message.success::before { content: "✓"; }
+
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy="true"]::before { animation: none; }
+  .primary { transition: none; }
+}
