@@ -1,0 +1,348 @@
+"""All commerce logic. The REST API and the MCP tools both call these functions,
+so no route can skip a rule."""
+import os
+import secrets
+import time
+from functools import wraps
+
+from sqlalchemy import update
+
+from . import rules
+from .db import Audit, Cart, Confirmation, Dish, Order, Restaurant, User, session
+from .rules import Refused
+
+HIGH_VALUE = 2000
+CONFIRM_SECONDS = 600
+MAX_QUANTITY = 50
+STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+STEP = int(os.getenv("SIM_STEP_SECONDS", "60"))
+
+
+def audited(fn):
+    """Record every refusal, outside the transaction that gets rolled back."""
+    @wraps(fn)
+    def wrapper(user_id, *args, **kwargs):
+        try:
+            return fn(user_id, *args, **kwargs)
+        except Refused as e:
+            with session() as s:
+                s.add(Audit(user_id=user_id, code=e.code, message=e.message, at=time.time()))
+            raise
+    return wrapper
+
+
+# ---------- helpers ----------
+
+def _cart(s, user_id: int) -> Cart:
+    """The user's cart, locked until the transaction ends (Postgres)."""
+    return s.get(Cart, user_id, with_for_update=True)
+
+
+def _excluded(user: User, *extra) -> list[str]:
+    names = list(user.allergens)
+    for group in extra:
+        names += group or []
+    return rules.normalise_allergens(names)
+
+
+def _eta(user: User, restaurant: Restaurant, prep: int) -> int:
+    km = rules.distance_km(user.lat, user.lng, restaurant.lat, restaurant.lng)
+    return rules.eta_minutes(prep, km)
+
+
+def _check_restaurant(user: User, restaurant: Restaurant):
+    if restaurant.city != user.city:
+        raise Refused("OUT_OF_AREA", f"{restaurant.name} is in {restaurant.city}, not {user.city}")
+    if not rules.is_open(restaurant):
+        raise Refused("RESTAURANT_CLOSED", f"{restaurant.name} is closed (hours {restaurant.open_hours} IST)")
+
+
+def _check_dish(dish: Dish, user: User, excluded):
+    if problems := rules.dish_problems(dish, user.diet, excluded):
+        raise Refused("UNSAFE_DISH", f"{dish.name} ({dish.id}): {'; '.join(problems)}")
+
+
+def _dish_dict(dish: Dish) -> dict:
+    return {k: getattr(dish, k) for k in
+            ("id", "name", "price", "veg_type", "jain_friendly", "spice_level", "allergens",
+             "rating", "prep_minutes")}
+
+
+def _view(s, cart: Cart, user: User) -> dict:
+    lines = []
+    for dish_id, quantity in cart.items.items():
+        dish = s.get(Dish, dish_id)
+        lines.append({"dish_id": dish_id, "name": dish.name, "unit_price": dish.price,
+                      "quantity": quantity, "line_total": dish.price * quantity})
+    total = sum(line["line_total"] for line in lines)
+    restaurant = s.get(Restaurant, cart.restaurant_id) if lines else None
+    warnings = []
+    if total > user.budget:
+        warnings.append(f"Rs {total} is above your usual budget of Rs {user.budget}")
+    if total > HIGH_VALUE:
+        warnings.append(f"Orders above Rs {HIGH_VALUE} need a second confirmation")
+    return {"restaurant_id": restaurant.id if restaurant else None,
+            "restaurant_name": restaurant.name if restaurant else None,
+            "lines": lines, "total": total, "max_total": cart.max_total,
+            "excluded_allergens": _excluded(user, cart.extra_allergens), "warnings": warnings}
+
+
+# ---------- discovery ----------
+
+def search(user_id: int, query="", cuisine="", veg_only=False, max_price=None, min_rating=0.0,
+           max_eta=None, min_spice=None, max_spice=None, exclude_allergens=None, limit=5) -> list[dict]:
+    """Open restaurants in the user's city that have dishes this user can safely eat."""
+    with session() as s:
+        user, cart = s.get(User, user_id), s.get(Cart, user_id)
+        excluded = _excluded(user, exclude_allergens, cart.extra_allergens if cart else [])
+        q = s.query(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id)
+        q = q.filter(Restaurant.city == user.city, Restaurant.rating >= min_rating)
+        if cuisine:
+            q = q.filter(Restaurant.cuisine.ilike(f"%{cuisine}%"))
+        words = query.lower().split()
+        found = {}
+        for dish, restaurant in q.all():
+            eta = _eta(user, restaurant, dish.prep_minutes)
+            if (not rules.is_open(restaurant)
+                    or rules.dish_problems(dish, user.diet, excluded)
+                    or (veg_only and dish.veg_type != "veg")
+                    or (max_price is not None and dish.price > max_price)
+                    or (max_eta is not None and eta > max_eta)
+                    or (min_spice is not None and dish.spice_level < min_spice)
+                    or (max_spice is not None and dish.spice_level > max_spice)
+                    or not all(w in f"{dish.name} {restaurant.name}".lower() for w in words)):
+                continue
+            entry = found.setdefault(restaurant.id, {
+                "id": restaurant.id, "name": restaurant.name, "cuisine": restaurant.cuisine,
+                "rating": restaurant.rating, "dishes": []})
+            entry["dishes"].append(_dish_dict(dish) | {"eta_minutes": eta})
+        results = sorted(found.values(), key=lambda r: (-r["rating"], r["id"]))[:limit]
+        for entry in results:
+            entry["dishes"] = sorted(entry["dishes"], key=lambda d: (-d["rating"], d["price"]))[:5]
+        return results
+
+
+def menu(user_id: int, restaurant_id: str) -> dict:
+    with session() as s:
+        user, cart = s.get(User, user_id), s.get(Cart, user_id)
+        restaurant = s.get(Restaurant, restaurant_id)
+        if not restaurant:
+            raise Refused("NOT_FOUND", f"No restaurant {restaurant_id}")
+        excluded = _excluded(user, cart.extra_allergens if cart else [])
+        dishes = []
+        for dish in s.query(Dish).filter(Dish.restaurant_id == restaurant_id).order_by(Dish.id):
+            problems = rules.dish_problems(dish, user.diet, excluded)
+            dishes.append(_dish_dict(dish) | {"orderable": not problems, "blocked_reasons": problems})
+        return {"id": restaurant.id, "name": restaurant.name, "city": restaurant.city,
+                "open_now": rules.is_open(restaurant), "open_hours": restaurant.open_hours,
+                "dishes": dishes}
+
+
+# ---------- cart ----------
+
+def view_cart(user_id: int) -> dict:
+    with session() as s:
+        return _view(s, _cart(s, user_id), s.get(User, user_id))
+
+
+def _remember_limits(user_id: int, exclude_allergens, max_total):
+    """Saved in its own transaction, so a refused request cannot make us forget an allergy.
+    Chat allergies only ever accumulate: clearing the cart or ordering keeps them."""
+    with session() as s:
+        cart = _cart(s, user_id)
+        cart.extra_allergens = sorted(set(cart.extra_allergens)
+                                      | set(rules.normalise_allergens(exclude_allergens)))
+        if max_total is not None:
+            cart.max_total = max_total
+
+
+@audited
+def add_to_cart(user_id: int, dish_id: str, quantity=1, exclude_allergens=None, max_total=None) -> dict:
+    _remember_limits(user_id, exclude_allergens, max_total)
+    with session() as s:
+        user, cart = s.get(User, user_id), _cart(s, user_id)
+        dish = s.get(Dish, dish_id)
+        if not dish:
+            raise Refused("NOT_FOUND", f"No dish {dish_id}")
+        if quantity < 1 or cart.items.get(dish_id, 0) + quantity > MAX_QUANTITY:
+            raise Refused("BAD_QUANTITY", f"Quantity must be between 1 and {MAX_QUANTITY}")
+        restaurant = s.get(Restaurant, dish.restaurant_id)
+        _check_restaurant(user, restaurant)
+        _check_dish(dish, user, _excluded(user, cart.extra_allergens))
+        if cart.items and cart.restaurant_id != restaurant.id:
+            raise Refused("OTHER_RESTAURANT", "Cart has items from another restaurant. Clear it first.")
+        cart.restaurant_id = restaurant.id
+        cart.items = cart.items | {dish_id: cart.items.get(dish_id, 0) + quantity}
+        cart.version += 1
+        return _checked_view(s, cart, user)
+
+
+def _checked_view(s, cart: Cart, user: User) -> dict:
+    """Refuse a change that breaks the stated limit (the transaction is rolled back)."""
+    view = _view(s, cart, user)
+    if cart.max_total is not None and view["total"] > cart.max_total:
+        raise Refused("OVER_LIMIT", f"Total would be Rs {view['total']}, above your limit of Rs {cart.max_total}")
+    return view
+
+
+@audited
+def set_quantity(user_id: int, dish_id: str, quantity: int) -> dict:
+    """Change a quantity. 0 removes the dish."""
+    with session() as s:
+        user, cart = s.get(User, user_id), _cart(s, user_id)
+        if dish_id not in cart.items:
+            raise Refused("NOT_IN_CART", f"{dish_id} is not in the cart")
+        if not 0 <= quantity <= MAX_QUANTITY:
+            raise Refused("BAD_QUANTITY", f"Quantity must be between 0 and {MAX_QUANTITY}")
+        increased = quantity > cart.items[dish_id]
+        items = cart.items | {dish_id: quantity}
+        cart.items = {k: v for k, v in items.items() if v}
+        cart.version += 1
+        return _checked_view(s, cart, user) if increased else _view(s, cart, user)
+
+
+def clear_cart(user_id: int) -> dict:
+    with session() as s:
+        cart = _cart(s, user_id)
+        # Keep cart.extra_allergens: a model must not be able to wipe an allergy the user stated.
+        cart.items, cart.restaurant_id, cart.max_total = {}, None, None
+        cart.version += 1
+        return _view(s, cart, s.get(User, user_id))
+
+
+# ---------- ordering ----------
+
+def _validate(s, user: User, cart: Cart) -> tuple[dict, int, list[str]]:
+    """Run every rule against the whole cart. Used by both preview and place."""
+    if not cart.items:
+        raise Refused("EMPTY_CART", "The cart is empty")
+    restaurant = s.get(Restaurant, cart.restaurant_id)
+    _check_restaurant(user, restaurant)
+    excluded = _excluded(user, cart.extra_allergens)
+    dishes = [s.get(Dish, dish_id) for dish_id in cart.items]
+    for dish in dishes:
+        _check_dish(dish, user, excluded)
+    view = _checked_view(s, cart, user)
+    eta = _eta(user, restaurant, max(d.prep_minutes for d in dishes))
+    checks = [
+        f"Diet: every item is allowed on a {user.diet} diet",
+        f"Allergens: none of [{', '.join(excluded)}] listed for any item" if excluded
+        else "Allergens: none registered",
+        f"Limit: Rs {view['total']} is within Rs {cart.max_total}" if cart.max_total is not None
+        else f"Budget: Rs {view['total']} (usual budget Rs {user.budget})",
+        f"Restaurant: {restaurant.name} is open",
+        f"Delivery: about {eta} minutes to {user.address}",
+    ]
+    return view, eta, checks
+
+
+def _new_confirmation(s, user_id, cart, total, high_value_ok) -> str:
+    confirmation = Confirmation(id="cnf_" + secrets.token_urlsafe(18), user_id=user_id,
+                                cart_version=cart.version, total=total, high_value_ok=high_value_ok,
+                                expires_at=time.time() + CONFIRM_SECONDS)
+    s.add(confirmation)
+    return confirmation.id
+
+
+@audited
+def preview_order(user_id: int, exclude_allergens=None, max_total=None) -> dict:
+    _remember_limits(user_id, exclude_allergens, max_total)
+    with session() as s:
+        user, cart = s.get(User, user_id), _cart(s, user_id)
+        view, eta, checks = _validate(s, user, cart)
+        return view | {
+            "confirmation_id": _new_confirmation(s, user_id, cart, view["total"], False),
+            "expires_in_seconds": CONFIRM_SECONDS, "eta_minutes": eta, "checks": checks,
+            "needs_second_confirmation": view["total"] > HIGH_VALUE,
+            "notice": "Screened against listed menu data only; cross-contamination is not covered.",
+        }
+
+
+@audited
+def place_order(user_id: int, confirmation_id: str) -> dict:
+    with session() as s:
+        cart = _cart(s, user_id)  # lock first: simultaneous calls for one user queue up here
+        user = s.get(User, user_id)
+        confirmation = s.get(Confirmation, confirmation_id)
+        if not confirmation or confirmation.user_id != user_id:
+            raise Refused("BAD_CONFIRMATION", "Unknown confirmation id. Call preview_order first.")
+        # A retry of a successful call gets the same order back, never a second one.
+        if existing := s.query(Order).filter(Order.confirmation_id == confirmation_id).first():
+            return _placed(existing)
+        if confirmation.used:
+            raise Refused("CONFIRMATION_USED", "This confirmation id was already used")
+        if confirmation.expires_at < time.time():
+            raise Refused("CONFIRMATION_EXPIRED", "Confirmation expired. Call preview_order again.")
+        if confirmation.cart_version != cart.version:
+            raise Refused("CART_CHANGED", "Cart changed since the preview. Call preview_order again.")
+        view, eta, _ = _validate(s, user, cart)
+        if view["total"] != confirmation.total:
+            raise Refused("PRICE_CHANGED", "Total changed since the preview. Call preview_order again.")
+
+        # Claim the id in one statement, so two simultaneous calls cannot both win.
+        claimed = s.execute(update(Confirmation).where(
+            Confirmation.id == confirmation_id, Confirmation.used.is_(False)).values(used=True))
+        if claimed.rowcount != 1:
+            if existing := s.query(Order).filter(Order.confirmation_id == confirmation_id).first():
+                return _placed(existing)
+            raise Refused("CONFIRMATION_USED", "This confirmation id was already used")
+
+        if view["total"] > HIGH_VALUE and not confirmation.high_value_ok:
+            return {"status": "confirm_again", "order_id": None, "total": view["total"],
+                    "confirmation_id": _new_confirmation(s, user_id, cart, view["total"], True),
+                    "message": f"Order is Rs {view['total']}, above Rs {HIGH_VALUE}. Ask the user "
+                               "again. Only after a new yes, call place_order with this new id."}
+
+        order = Order(id="TW" + secrets.token_hex(5).upper(), user_id=user_id,
+                      confirmation_id=confirmation_id, restaurant_id=cart.restaurant_id,
+                      lines=view["lines"], total=view["total"], eta_minutes=eta, placed_at=time.time())
+        s.add(order)
+        cart.items, cart.restaurant_id, cart.max_total = {}, None, None  # allergies stay
+        cart.version += 1
+        return _placed(order)
+
+
+def _placed(order: Order) -> dict:
+    return {"status": "placed", "order_id": order.id, "total": order.total,
+            "confirmation_id": order.confirmation_id,
+            "message": f"Order placed. About {order.eta_minutes} minutes."}
+
+
+def _status(order: Order) -> str:
+    """The simulator: status is worked out from the clock, so no background job can die."""
+    if order.cancelled:
+        return "CANCELLED"
+    return STAGES[min(int((time.time() - order.placed_at) // STEP), len(STAGES) - 1)]
+
+
+def _own_order(s, user_id: int, order_id: str) -> Order:
+    order = s.get(Order, order_id, with_for_update=True)
+    if not order or order.user_id != user_id:  # same answer for both: do not leak other ids
+        raise Refused("NOT_FOUND", f"No order {order_id}")
+    return order
+
+
+def _order_dict(order: Order) -> dict:
+    return {"order_id": order.id, "status": _status(order), "total": order.total,
+            "eta_minutes": order.eta_minutes, "lines": order.lines}
+
+
+def track_order(user_id: int, order_id: str) -> dict:
+    with session() as s:
+        return _order_dict(_own_order(s, user_id, order_id))
+
+
+def order_history(user_id: int) -> list[dict]:
+    with session() as s:
+        orders = s.query(Order).filter(Order.user_id == user_id).order_by(Order.placed_at.desc())
+        return [_order_dict(o) for o in orders.limit(20)]
+
+
+@audited
+def cancel_order(user_id: int, order_id: str) -> dict:
+    with session() as s:
+        order = _own_order(s, user_id, order_id)
+        if _status(order) not in ("PLACED", "ACCEPTED", "CANCELLED"):
+            raise Refused("TOO_LATE", f"Cannot cancel once the order is {_status(order)}")
+        order.cancelled = True
+        return _order_dict(order)

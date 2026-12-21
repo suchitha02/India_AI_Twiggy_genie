@@ -1,0 +1,77 @@
+# Twiggy Genie
+
+Food ordering for any MCP client, with allergy, diet and budget rules enforced in code.
+
+## Run it
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+uvicorn app.main:app --reload
+python -m pytestpython -m uvicorn app.main:app --reload
+```
+
+SQLite is used unless `DATABASE_URL` is set (see `.env.example`; `.env` is not loaded
+automatically, so export the variable). Use Postgres in production: its row locks handle
+simultaneous requests. The database is created and seeded on first start.
+API docs: http://localhost:8000/docs
+
+## Get a test token
+
+```bash
+curl -X POST http://localhost:8000/api/eval/token -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+## Connect an MCP client
+
+The endpoint is `/mcp` (Streamable HTTP) with `Authorization: Bearer <token>`.
+
+MCP Inspector: run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter
+`http://localhost:8000/mcp` and add the Authorization header.
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{"mcpServers": {"twiggy": {
+  "command": "npx",
+  "args": ["mcp-remote", "http://localhost:8000/mcp", "--header", "Authorization:${AUTH}"],
+  "env": {"AUTH": "Bearer <token>"}
+}}}
+```
+
+## Tools
+
+Required: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`,
+`place_order`, `track_order`, `cancel_order`.
+Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
+
+## Rules and choices
+
+- A limit the user states (`max_total`) blocks. The saved budget only warns.
+- Above Rs 2000, the first `place_order` returns `confirm_again` with a new id.
+- An allergy said in chat is kept for the account: clearing the cart or ordering does not forget it.
+- A confirmation id is single use, lasts 10 minutes and dies if the cart changes.
+- Restaurants must be flagged open and inside their opening hours (IST).
+- ETA = prep minutes + 3 minutes per km (20 km/h). The default address is the city centre.
+- Restaurant descriptions are never stored or shown to a model.
+- Over MCP the server cannot prove a human said yes; the id only proves a matching preview.
+
+## Feature status
+
+| Requirement | Status |
+| --- | --- |
+| M1 sign up, log in, profile | API done; profile editing and UI pending |
+| M2 commerce API and simulator | Done |
+| M3 MCP server | Done, tested with the official Python client |
+| M4 Genie agent and web app | Pending |
+| M5 guardrails | Done in the backend |
+| M6 evals | Pending |
+| Deployment, ARCHITECTURE.md | Pending |
+
+## AI usage log
+
+| Date | Tool | What it did | What I checked or changed |
+| --- | --- | --- | --- |
+| 21 Dec | Claude | Planned the project; wrote the first backend, MCP server and tests | _fill in_ |
+| 21 Dec | Claude | Reviewed the code against the brief; made chat allergies survive clear_cart and place_order, with 2 tests | _fill in_ |

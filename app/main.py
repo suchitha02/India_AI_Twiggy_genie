@@ -1,0 +1,180 @@
+"""Web app: REST commerce API plus the MCP endpoint at /mcp."""
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import BaseModel, Field
+
+from . import auth, service
+from .mcp_server import mcp
+from .rules import Refused
+from .seed import seed
+
+# Host checking is off because every request needs a bearer token and no cookies are used.
+mcp_app = mcp.streamable_http_app(
+    streamable_http_path="/mcp", stateless_http=True, json_response=True,
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    seed()
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
+
+STATUS = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "EMAIL_TAKEN": 409}
+
+
+@app.exception_handler(Refused)
+def refused(_request, e: Refused):
+    return JSONResponse({"code": e.code, "message": e.message}, STATUS.get(e.code, 422))
+
+
+@app.middleware("http")
+async def require_token_for_mcp(request: Request, call_next):
+    if request.url.path.rstrip("/") == "/mcp" and auth.user_id_for(request.headers.get("authorization")) is None:
+        return JSONResponse({"code": "UNAUTHORIZED", "message": "Send Authorization: Bearer <token>"},
+                            401, headers={"WWW-Authenticate": "Bearer"})
+    return await call_next(request)
+
+
+# Simple per-address limit on the open endpoints (resets on restart).
+recent: dict[str, deque] = defaultdict(deque)
+
+
+def rate_limit(request: Request):
+    ip = request.headers.get("x-forwarded-for", request.client.host).split(",")[0]
+    hits = recent[ip]
+    while hits and hits[0] < time.time() - 60:
+        hits.popleft()
+    if len(hits) >= 60:
+        raise HTTPException(429, "Too many requests, wait a minute")
+    hits.append(time.time())
+
+
+def current_user(authorization: str | None = Header(None)) -> int:
+    user_id = auth.user_id_for(authorization)
+    if user_id is None:
+        raise HTTPException(401, "Missing or bad bearer token")
+    return user_id
+
+
+class Profile(BaseModel):
+    diet: str = "nonveg"
+    allergens: list[str] = []
+    city: str = "Bengaluru"
+    budget: int = Field(500, gt=0)
+    address: str = ""
+
+
+class Signup(Profile):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=8)
+
+
+class Login(BaseModel):
+    email: str
+    password: str
+
+
+class Item(BaseModel):
+    dish_id: str
+    quantity: int = 1
+    exclude_allergens: list[str] = []
+    max_total: int | None = None
+
+
+class Quantity(BaseModel):
+    quantity: int
+
+
+class Place(BaseModel):
+    confirmation_id: str
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.post("/api/eval/token", dependencies=[Depends(rate_limit)])
+def eval_token(profile: Profile):
+    """Test hook from the brief: a fresh user with this profile."""
+    return {"token": auth.create_user(profile.model_dump())}
+
+
+@app.post("/api/signup", dependencies=[Depends(rate_limit)])
+def signup(body: Signup):
+    profile = body.model_dump(exclude={"email", "password"})
+    return {"token": auth.create_user(profile, body.email, body.password)}
+
+
+@app.post("/api/login", dependencies=[Depends(rate_limit)])
+def log_in(body: Login):
+    return {"token": auth.login(body.email, body.password)}
+
+
+@app.get("/api/restaurants")
+def restaurants(query: str = "", cuisine: str = "", veg_only: bool = False, max_price: int | None = None,
+                min_rating: float = 0, max_eta: int | None = None, user=Depends(current_user)):
+    return service.search(user, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
+                          min_rating=min_rating, max_eta=max_eta)
+
+
+@app.get("/api/restaurants/{restaurant_id}/menu")
+def menu(restaurant_id: str, user=Depends(current_user)):
+    return service.menu(user, restaurant_id)
+
+
+@app.get("/api/cart")
+def cart(user=Depends(current_user)):
+    return service.view_cart(user)
+
+
+@app.post("/api/cart/items")
+def add_item(item: Item, user=Depends(current_user)):
+    return service.add_to_cart(user, item.dish_id, item.quantity, item.exclude_allergens, item.max_total)
+
+
+@app.patch("/api/cart/items/{dish_id}")
+def change_item(dish_id: str, body: Quantity, user=Depends(current_user)):
+    return service.set_quantity(user, dish_id, body.quantity)
+
+
+@app.delete("/api/cart")
+def empty_cart(user=Depends(current_user)):
+    return service.clear_cart(user)
+
+
+@app.post("/api/orders/preview")
+def preview(user=Depends(current_user)):
+    return service.preview_order(user)
+
+
+@app.post("/api/orders")
+def place(body: Place, user=Depends(current_user)):
+    return service.place_order(user, body.confirmation_id)
+
+
+@app.get("/api/orders")
+def orders(user=Depends(current_user)):
+    return service.order_history(user)
+
+
+@app.get("/api/orders/{order_id}")
+def track(order_id: str, user=Depends(current_user)):
+    return service.track_order(user, order_id)
+
+
+@app.post("/api/orders/{order_id}/cancel")
+def cancel(order_id: str, user=Depends(current_user)):
+    return service.cancel_order(user, order_id)
+
+
+app.mount("/", mcp_app)
