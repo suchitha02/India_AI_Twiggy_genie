@@ -10,13 +10,16 @@ import asyncio
 import logging
 import os
 
-import httpx
+import httpx2
 from google import genai
 from google.genai import errors, types
 
 MODEL = os.getenv("GENIE_MODEL", "gemini-3.8-flash")
 TIMEOUT_MS = 30_000
 RETRIES = 2  # extra tries after a 503 "busy"
+NETWORK_RETRIES = 1  # extra tries after a connection error or timeout
+# google-genai sends its requests with httpx2, so these are the errors a network problem raises.
+NETWORK_ERRORS = (httpx2.ConnectError, httpx2.TimeoutException)
 RETRY_DELAY = 2  # seconds between tries
 log = logging.getLogger("genie")
 _client = None
@@ -70,7 +73,7 @@ async def ask(system: str, messages: list[dict], tools) -> dict:
         if e.code in (500, 502, 503, 504):
             raise LLMError("Genie's AI service is busy right now. Please try again in a moment.") from None
         raise LLMError("Genie could not get an answer from its AI service.") from None
-    except (httpx.HTTPError, OSError) as e:
+    except (httpx2.HTTPError, OSError) as e:
         log.warning("Gemini network error %s", type(e).__name__)
         raise LLMError("Genie could not reach its AI service. Check the connection and try again.") from None
 
@@ -82,13 +85,21 @@ async def ask(system: str, messages: list[dict], tools) -> dict:
 
 
 async def _generate(contents, config):
-    """Call Gemini, trying again after a short wait if it says it is busy (503)."""
-    for attempt in range(RETRIES + 1):
+    """Call Gemini, trying again after a short wait if it is busy (503, up to 2 more tries)
+    or could not be reached (connection error or timeout, 1 more try)."""
+    busy_tries = network_tries = 0
+    while True:
         try:
             return await _get_client().aio.models.generate_content(
                 model=MODEL, contents=contents, config=config)
         except errors.APIError as e:
-            if e.code != 503 or attempt == RETRIES:
+            if e.code != 503 or busy_tries == RETRIES:
                 raise
+            busy_tries += 1
             log.warning("Gemini busy (503), trying again in %s s", RETRY_DELAY)
-            await asyncio.sleep(RETRY_DELAY)
+        except NETWORK_ERRORS as e:
+            if network_tries == NETWORK_RETRIES:
+                raise
+            network_tries += 1
+            log.warning("Gemini network error %s, trying again in %s s", type(e).__name__, RETRY_DELAY)
+        await asyncio.sleep(RETRY_DELAY)

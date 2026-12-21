@@ -5,4 +5,6 @@ sqlalchemy>=2
 psycopg[binary]
 argon2-cffi
 google-genai
+httpx2      # imported by app/genie.py and app/llm.py
+pydantic    # imported by app/main.py and app/schemas.py
 python-dotenv

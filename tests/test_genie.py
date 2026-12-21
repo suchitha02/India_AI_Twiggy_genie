@@ -271,6 +271,44 @@ def test_gemini_503_gives_up_after_two_retries(monkeypatch):
         asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))
 
 
+# ---------- live test, 21 Dec: a TLS connect error to Gemini gave "something went wrong" ----------
+# google-genai uses httpx2, whose errors are not httpx or OSError errors, so llm.ask missed them.
+
+def connect_error():
+    import httpx2
+    return httpx2.ConnectError("TLS handshake failed")
+
+
+def test_gemini_connect_error_is_retried_once(monkeypatch):
+    from google.genai import types
+    left = fake_gemini(monkeypatch, connect_error(), gemini_reply([types.Part(text="Hello")]))
+    assert asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))["text"] == "Hello"
+    assert left == []
+
+
+def test_gemini_timeout_is_retried_once(monkeypatch):
+    import httpx2
+    from google.genai import types
+    left = fake_gemini(monkeypatch, httpx2.ReadTimeout("slow"), gemini_reply([types.Part(text="Hello")]))
+    assert asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))["text"] == "Hello"
+    assert left == []
+
+
+def test_gemini_connect_error_twice_says_could_not_reach(monkeypatch):
+    from google.genai import types
+    left = fake_gemini(monkeypatch, connect_error(), connect_error(), gemini_reply([types.Part(text="x")]))
+    with pytest.raises(llm.LLMError, match="could not reach"):
+        asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))
+    assert len(left) == 1  # one retry only, not a third try
+
+
+def test_genie_turn_with_gemini_unreachable_says_could_not_reach(person, monkeypatch):
+    """The live bug end to end: the real llm.ask inside a Genie turn, Gemini unreachable."""
+    fake_gemini(monkeypatch, connect_error(), connect_error())
+    result = chat(person(), "hi", llm.ask)
+    assert "could not reach" in result["reply"] and "went wrong" not in result["reply"]
+
+
 # ---------- the model never sees the confirmation id ----------
 
 def test_model_never_sees_the_confirmation_id(person):
