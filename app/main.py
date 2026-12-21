@@ -1,4 +1,5 @@
 """Web app: REST commerce API plus the MCP endpoint at /mcp."""
+import os
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
@@ -46,11 +47,22 @@ async def require_token_for_mcp(request: Request, call_next):
 
 # Simple per-address limit on the open endpoints (resets on restart).
 recent: dict[str, deque] = defaultdict(deque)
+# Set TRUST_PROXY=1 only when the app runs behind exactly one reverse proxy.
+TRUST_PROXY = os.getenv("TRUST_PROXY") == "1"
+
+
+def client_ip(request: Request) -> str:
+    """The caller's address. A client can write any X-Forwarded-For it likes, so the header
+    is used only behind our proxy, and then only its LAST entry: the one the proxy added."""
+    if TRUST_PROXY:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",")[-1].strip()
+    return request.client.host if request.client else "unknown"
 
 
 def rate_limit(request: Request):
-    ip = request.headers.get("x-forwarded-for", request.client.host).split(",")[0]
-    hits = recent[ip]
+    hits = recent[client_ip(request)]
     while hits and hits[0] < time.time() - 60:
         hits.popleft()
     if len(hits) >= 60:

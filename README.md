@@ -76,3 +76,4 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 21 Dec | Claude | Planned the project; wrote the first backend, MCP server and tests | _fill in_ |
 | 21 Dec | Claude | Reviewed the code against the brief; made chat allergies survive clear_cart and place_order, with 2 tests | _fill in_ |
 | 21 Dec | Claude | get_menu marks dishes not orderable, with a reason, when the restaurant is closed or in another city; 3 tests | _fill in_ |
+| 21 Dec | Claude | Rate limit ignores a client's own X-Forwarded-For; TRUST_PROXY=1 uses the last entry; 4 tests | _fill in_ |
