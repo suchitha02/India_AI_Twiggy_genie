@@ -91,3 +91,4 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 21 Dec | Claude | Rate limit ignores a client's own X-Forwarded-For; TRUST_PROXY=1 uses the last entry; 4 tests | _fill in_ |
 | 21 Dec | Claude | /mcp token check runs in a worker thread, not on the event loop; 1 test | _fill in_ |
 | 21 Dec | Claude | Built the Genie agent loop (Gemini, over our own MCP), POST /api/genie/chat and scripts/chat.py; 20 tests with a scripted fake model. Live Gemini chat not yet seen working: the model returned 503/504 (high demand) during testing | _fill in_ |
+| 21 Dec | Claude | Fixed 2 bugs from my live test: an empty Gemini reply crashed the turn (500), and a "yes" could place an order whose preview was never shown. A failed turn is now undone and leaves nothing pending; a 503 is retried twice. 9 tests; replayed the failing chat against real Gemini | _fill in_ |

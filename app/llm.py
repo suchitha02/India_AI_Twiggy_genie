@@ -6,6 +6,7 @@ Our message format:
   {"role": "model", "text": "...", "tool_calls": [{"name": ..., "args": {...}}], "raw": <Gemini data>}
   {"role": "tool", "name": "...", "result": {...}}
 """
+import asyncio
 import logging
 import os
 
@@ -15,6 +16,8 @@ from google.genai import errors, types
 
 MODEL = os.getenv("GENIE_MODEL", "gemini-3.8-flash")
 TIMEOUT_MS = 30_000
+RETRIES = 2  # extra tries after a 503 "busy"
+RETRY_DELAY = 2  # seconds between tries
 log = logging.getLogger("genie")
 _client = None
 
@@ -59,8 +62,7 @@ async def ask(system: str, messages: list[dict], tools) -> dict:
         system_instruction=system, tools=_declarations(tools),
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
     try:
-        response = await _get_client().aio.models.generate_content(
-            model=MODEL, contents=_to_gemini(messages), config=config)
+        response = await _generate(_to_gemini(messages), config)
     except errors.APIError as e:
         log.warning("Gemini error %s %s", e.code, e.status)  # never log the request: it has the key
         if e.code == 429:
@@ -74,5 +76,19 @@ async def ask(system: str, messages: list[dict], tools) -> dict:
 
     calls = [{"name": c.name, "args": dict(c.args or {})} for c in (response.function_calls or [])]
     content = response.candidates[0].content if response.candidates else None
-    text = "".join(p.text for p in (content.parts if content else []) if p.text and not p.thought)
-    return {"role": "model", "text": text, "tool_calls": calls, "raw": content}
+    parts = (content.parts or []) if content else []  # Gemini can send a reply with no parts
+    text = "".join(p.text for p in parts if p.text and not p.thought)
+    return {"role": "model", "text": text, "tool_calls": calls, "raw": content if parts else None}
+
+
+async def _generate(contents, config):
+    """Call Gemini, trying again after a short wait if it says it is busy (503)."""
+    for attempt in range(RETRIES + 1):
+        try:
+            return await _get_client().aio.models.generate_content(
+                model=MODEL, contents=contents, config=config)
+        except errors.APIError as e:
+            if e.code != 503 or attempt == RETRIES:
+                raise
+            log.warning("Gemini busy (503), trying again in %s s", RETRY_DELAY)
+            await asyncio.sleep(RETRY_DELAY)

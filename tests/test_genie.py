@@ -129,6 +129,7 @@ def test_above_2000_needs_two_yeses(person):
                                         ("preview_order", {})), says("Big order.")))
     first = chat(who, "yes", Script())
     assert first["awaiting_yes"] and "once more" in first["reply"]
+    assert "Total: Rs" in first["preview"]  # the same preview is shown again for the second yes
     assert service.order_history(who[0]) == []
     chat(who, "yes", Script())
     assert len(service.order_history(who[0])) == 1
@@ -159,6 +160,114 @@ def test_model_error_gives_a_clear_reply(person):
     assert genie.conversations[(who[0], "c1")].messages == []
 
 
+# ---------- a failed turn leaves nothing behind (live bugs, 21 Dec) ----------
+
+def crash_after(*replies):
+    """A fake model that gives these replies, then crashes the way Gemini's empty reply did."""
+    script = Script(*replies)
+
+    async def model(system, messages, tools):
+        if script.replies:
+            return await script(system, messages, tools)
+        raise TypeError("'NoneType' object is not iterable")
+    return model
+
+
+def test_crash_after_a_preview_leaves_nothing_pending(person):
+    who = person()
+    result = chat(who, "one D0001", crash_after(ADD_AND_PREVIEW))
+    assert "went wrong" in result["reply"]  # a friendly reply, not an exception
+    assert result["preview"] is None and not result["awaiting_yes"]
+    chat(who, "yes", Script(says("What would you like?")))
+    assert service.order_history(who[0]) == []  # the bug: this "yes" used to place an order
+
+
+def test_busy_model_after_a_preview_leaves_nothing_pending(person):
+    who = person()
+
+    async def busy_after_preview(system, messages, tools):
+        if messages[-1]["role"] == "tool":
+            raise llm.LLMError("Genie's AI service is busy right now.")
+        return ADD_AND_PREVIEW
+    result = chat(who, "one D0001", busy_after_preview)
+    assert result["preview"] is None and not result["awaiting_yes"]
+    chat(who, "yes", Script(says("What would you like?")))
+    assert service.order_history(who[0]) == []
+
+
+def test_failed_turn_is_removed_from_the_history(person):
+    who = person()
+    chat(who, "hi", Script(says("Hello!")))
+    before = list(genie.conversations[(who[0], "c1")].messages)
+
+    async def busy_after_a_tool(system, messages, tools):
+        if messages[-1]["role"] == "tool":
+            raise llm.LLMError("Genie's AI service is busy right now.")
+        return calls(("view_cart", {}))
+    chat(who, "add the first one", busy_after_a_tool)
+    # the bug: a model tool call was left with no answer, which broke the next turn
+    assert genie.conversations[(who[0], "c1")].messages == before
+
+
+def test_crash_while_confirming_leaves_nothing_pending(person, monkeypatch):
+    who = person()
+    chat(who, "one D0001", Script(ADD_AND_PREVIEW, says("Ready.")))
+
+    async def broken_tool(client, name, args):
+        raise RuntimeError("connection reset")
+    monkeypatch.setattr(genie, "call_tool", broken_tool)
+    result = chat(who, "yes", Script())
+    assert "went wrong" in result["reply"] and not result["awaiting_yes"]
+    assert genie.conversations[(who[0], "c1")].pending is None
+
+
+# ---------- Gemini replies (no network: a fake client) ----------
+
+def fake_gemini(monkeypatch, *outcomes):
+    """Each call to Gemini returns or raises the next outcome."""
+    from types import SimpleNamespace as NS
+    outcomes = list(outcomes)
+
+    async def generate_content(**kwargs):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+    monkeypatch.setattr(llm, "_get_client", lambda: NS(aio=NS(models=NS(generate_content=generate_content))))
+    monkeypatch.setattr(llm, "RETRY_DELAY", 0)
+    return outcomes
+
+
+def gemini_reply(parts):
+    from google.genai import types
+    return types.GenerateContentResponse(candidates=[types.Candidate(
+        content=types.Content(role="model", parts=parts), finish_reason="STOP")])
+
+
+def busy():
+    from google.genai import errors
+    return errors.ServerError(503, {"error": {"code": 503, "message": "busy", "status": "UNAVAILABLE"}})
+
+
+def test_empty_gemini_reply_does_not_crash(monkeypatch):
+    fake_gemini(monkeypatch, gemini_reply(None))
+    reply = asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))
+    assert reply["text"] == "" and reply["tool_calls"] == []
+
+
+def test_gemini_503_is_retried(monkeypatch):
+    from google.genai import types
+    left = fake_gemini(monkeypatch, busy(), busy(), gemini_reply([types.Part(text="Hello")]))
+    assert asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))["text"] == "Hello"
+    assert left == []
+
+
+def test_gemini_503_gives_up_after_two_retries(monkeypatch):
+    fake_gemini(monkeypatch, busy(), busy(), busy())
+    with pytest.raises(llm.LLMError, match="busy"):
+        asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))
+
+
 # ---------- the HTTP endpoint ----------
 
 def test_chat_endpoint(base_url, person, monkeypatch):
@@ -170,3 +279,12 @@ def test_chat_endpoint(base_url, person, monkeypatch):
                           headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     assert response.json()["reply"] == "Hello! What are you hungry for?"
+
+
+def test_unexpected_error_is_not_a_500(base_url, person, monkeypatch):
+    monkeypatch.setattr(llm, "ask", crash_after())
+    _, token = person()
+    response = httpx.post(f"{base_url}/api/genie/chat", timeout=10,
+                          json={"conversation_id": "web-2", "message": "show me the preview"},
+                          headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200 and "went wrong" in response.json()["reply"]
