@@ -1,0 +1,78 @@
+"""The only file that talks to the language model (Gemini). To add or swap a provider,
+change this file: the rest of Genie only sees plain dicts.
+
+Our message format:
+  {"role": "user", "text": "..."}
+  {"role": "model", "text": "...", "tool_calls": [{"name": ..., "args": {...}}], "raw": <Gemini data>}
+  {"role": "tool", "name": "...", "result": {...}}
+"""
+import logging
+import os
+
+import httpx
+from google import genai
+from google.genai import errors, types
+
+MODEL = os.getenv("GENIE_MODEL", "gemini-3.8-flash")
+TIMEOUT_MS = 30_000
+log = logging.getLogger("genie")
+_client = None
+
+
+class LLMError(Exception):
+    """The model could not answer. The message is safe to show the user."""
+
+
+def _get_client():
+    global _client
+    if _client is None:  # created on first use, so tests without a key still import this file
+        _client = genai.Client(http_options=types.HttpOptions(timeout=TIMEOUT_MS))
+    return _client
+
+
+def _to_gemini(messages: list[dict]) -> list[types.Content]:
+    contents = []
+    for m in messages:
+        if m["role"] == "user":
+            contents.append(types.Content(role="user", parts=[types.Part(text=m["text"])]))
+        elif m["role"] == "model" and m.get("raw") is not None:
+            contents.append(m["raw"])  # send Gemini's own reply back unchanged (keeps its signatures)
+        elif m["role"] == "model":
+            contents.append(types.Content(role="model", parts=[types.Part(text=m["text"])]))
+        else:
+            part = types.Part.from_function_response(name=m["name"], response=m["result"])
+            contents.append(types.Content(role="user", parts=[part]))
+    return contents
+
+
+def _declarations(tools) -> list[types.Tool]:
+    """MCP tools already carry a JSON schema for their arguments; Gemini accepts it as is."""
+    return [types.Tool(function_declarations=[
+        types.FunctionDeclaration(name=t.name, description=t.description or "",
+                                  parameters_json_schema=t.input_schema)
+        for t in tools])]
+
+
+async def ask(system: str, messages: list[dict], tools) -> dict:
+    """One model call. Returns a model message in our format, or raises LLMError."""
+    config = types.GenerateContentConfig(
+        system_instruction=system, tools=_declarations(tools),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True))
+    try:
+        response = await _get_client().aio.models.generate_content(
+            model=MODEL, contents=_to_gemini(messages), config=config)
+    except errors.APIError as e:
+        log.warning("Gemini error %s %s", e.code, e.status)  # never log the request: it has the key
+        if e.code == 429:
+            raise LLMError("Genie has used up its AI quota for now. Please try again in a minute.") from None
+        if e.code in (500, 502, 503, 504):
+            raise LLMError("Genie's AI service is busy right now. Please try again in a moment.") from None
+        raise LLMError("Genie could not get an answer from its AI service.") from None
+    except (httpx.HTTPError, OSError) as e:
+        log.warning("Gemini network error %s", type(e).__name__)
+        raise LLMError("Genie could not reach its AI service. Check the connection and try again.") from None
+
+    calls = [{"name": c.name, "args": dict(c.args or {})} for c in (response.function_calls or [])]
+    content = response.candidates[0].content if response.candidates else None
+    text = "".join(p.text for p in (content.parts if content else []) if p.text and not p.thought)
+    return {"role": "model", "text": text, "tool_calls": calls, "raw": content}

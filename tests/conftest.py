@@ -1,5 +1,8 @@
 import os
+import socket
 import tempfile
+import threading
+import time
 from datetime import datetime
 
 # Use a throwaway database unless TEST_DATABASE_URL points at Postgres.
@@ -21,6 +24,25 @@ def midday(monkeypatch):
     real = rules.is_open
     noon = datetime(2026, 12, 21, 13, 0, tzinfo=rules.IST)
     monkeypatch.setattr(rules, "is_open", lambda r, now=None: real(r, now or noon))
+
+
+@pytest.fixture(scope="session")
+def base_url():
+    """The real app on a free port in a background thread, for tests that use HTTP."""
+    import uvicorn
+
+    from app.main import app
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    while not server.started:
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join()
 
 
 @pytest.fixture

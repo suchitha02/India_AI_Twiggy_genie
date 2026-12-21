@@ -23,6 +23,18 @@ curl -X POST http://localhost:8000/api/eval/token -H "Content-Type: application/
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
+## Try Genie in the terminal
+
+Put `GOOGLE_API_KEY=...` in `.env` (it is loaded automatically and never committed), start the
+server, then in a second terminal:
+
+```bash
+python scripts/chat.py --diet veg --allergens peanut --city Bengaluru --budget 500
+```
+
+Genie can search, fill the cart and preview, but the model never gets `place_order`. The app
+shows the preview itself and places the order only when your whole reply is a yes.
+
 ## Connect an MCP client
 
 The endpoint is `/mcp` (Streamable HTTP) with `Authorization: Bearer <token>`.
@@ -64,7 +76,7 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | M1 sign up, log in, profile | API done; profile editing and UI pending |
 | M2 commerce API and simulator | Done |
 | M3 MCP server | Done, tested with the official Python client |
-| M4 Genie agent and web app | Pending |
+| M4 Genie agent and web app | Agent loop and terminal chat done; web UI pending |
 | M5 guardrails | Done in the backend |
 | M6 evals | Pending |
 | Deployment, ARCHITECTURE.md | Pending |
@@ -78,3 +90,4 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 21 Dec | Claude | get_menu marks dishes not orderable, with a reason, when the restaurant is closed or in another city; 3 tests | _fill in_ |
 | 21 Dec | Claude | Rate limit ignores a client's own X-Forwarded-For; TRUST_PROXY=1 uses the last entry; 4 tests | _fill in_ |
 | 21 Dec | Claude | /mcp token check runs in a worker thread, not on the event loop; 1 test | _fill in_ |
+| 21 Dec | Claude | Built the Genie agent loop (Gemini, over our own MCP), POST /api/genie/chat and scripts/chat.py; 20 tests with a scripted fake model. Live Gemini chat not yet seen working: the model returned 503/504 (high demand) during testing | _fill in_ |

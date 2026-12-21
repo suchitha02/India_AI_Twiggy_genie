@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 
-from . import auth, service
+from . import auth, genie, service
 from .mcp_server import mcp
 from .rules import Refused
 from .seed import seed
@@ -115,6 +115,11 @@ class Place(BaseModel):
     confirmation_id: str
 
 
+class ChatMessage(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=100)
+    message: str = Field(min_length=1, max_length=2000)
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -192,6 +197,13 @@ def track(order_id: str, user=Depends(current_user)):
 @app.post("/api/orders/{order_id}/cancel")
 def cancel(order_id: str, user=Depends(current_user)):
     return service.cancel_order(user, order_id)
+
+
+@app.post("/api/genie/chat")
+async def genie_chat(body: ChatMessage, user=Depends(current_user), authorization: str = Header()):
+    """Talk to Genie. Async, because Genie calls this same server's /mcp while it waits."""
+    token = authorization.partition(" ")[2].strip()
+    return await genie.chat(user, token, body.conversation_id, body.message)
 
 
 app.mount("/", mcp_app)

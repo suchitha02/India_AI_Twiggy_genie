@@ -1,14 +1,11 @@
 """End to end over real HTTP with the official MCP client, the way the hidden tests connect."""
 import asyncio
 import json
-import socket
-import threading
 import time
 
 import httpx
 import httpx2
 import pytest
-import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
@@ -17,21 +14,6 @@ from app.main import app
 
 REQUIRED = {"search_restaurants", "get_menu", "add_to_cart", "view_cart", "preview_order",
             "place_order", "track_order", "cancel_order"}
-
-
-@pytest.fixture(scope="module")
-def base_url():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    while not server.started:
-        time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join()
 
 
 def test_no_token_is_401(base_url):
