@@ -1,6 +1,7 @@
 """Genie's guarantees, with a scripted fake model (no Gemini calls, no quota).
 The tools run for real: Genie talks to the test server's /mcp."""
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -14,9 +15,11 @@ class Script:
     def __init__(self, *replies):
         self.replies = list(replies)
         self.tools_seen = []
+        self.sent = []  # everything the model was shown, as text
 
     async def __call__(self, system, messages, tools):
         self.tools_seen.append({t.name for t in tools})
+        self.sent.append(json.dumps(messages, default=str))
         return self.replies.pop(0)
 
 
@@ -266,6 +269,138 @@ def test_gemini_503_gives_up_after_two_retries(monkeypatch):
     fake_gemini(monkeypatch, busy(), busy(), busy())
     with pytest.raises(llm.LLMError, match="busy"):
         asyncio.run(llm.ask("system", [{"role": "user", "text": "hi"}], []))
+
+
+# ---------- the model never sees the confirmation id ----------
+
+def test_model_never_sees_the_confirmation_id(person):
+    who = person()
+    model = Script(ADD_AND_PREVIEW, says("Ready."), says("Anything else?"))
+    result = chat(who, "one D0001", model)
+    confirmation_id = genie.conversations[(who[0], "c1")].pending["confirmation_id"]
+    chat(who, "what's in it?", model)  # the next turn sends the whole history again
+    assert result["preview"] and len(model.sent) == 3
+    for sent in model.sent:
+        assert confirmation_id not in sent and "confirmation_id" not in sent
+
+
+def test_yes_still_works_without_the_model_seeing_the_id(person):
+    who = person()
+    chat(who, "one D0001", Script(ADD_AND_PREVIEW, says("Ready.")))
+    chat(who, "yes", Script())
+    assert len(service.order_history(who[0])) == 1
+
+
+# ---------- no talk of tapping, buttons or an app ----------
+
+LIST = """1. Button Mushroom Masala, Spice Hub, Rs 250, about 30 minutes
+2. Paneer Tikka, Grill House, Rs 280, about 35 minutes"""
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("Here it is. Tap Confirm to order.", "Here it is."),
+    ("Here it is. Please tap on the Confirm button.", "Here it is."),
+    ("Click the button below to place it.", ""),
+    ("Press the Confirm button when ready.", ""),
+    ("You can also track it in the app.", ""),
+    ("Try the Button Mushroom Masala. It is mild.", "Try the Button Mushroom Masala. It is mild."),
+    ("Cold pressed juice goes well with it.", "Cold pressed juice goes well with it."),
+    ("A happy choice for an appetizer.", "A happy choice for an appetizer."),
+    (LIST, LIST),
+    (LIST + "\nTap Confirm when you are ready.", LIST),
+])
+def test_remove_ui_talk(text, kept):
+    assert genie.remove_ui_talk(text) == kept
+
+
+def test_reply_loses_ui_talk(person):
+    result = chat(person(), "one D0001",
+                  Script(ADD_AND_PREVIEW, says("Here it is. Tap the Confirm button to order.")))
+    assert result["reply"] == "Here it is."
+
+
+def test_reply_that_is_only_ui_talk_gets_a_plain_line(person):
+    result = chat(person(), "one D0001", Script(ADD_AND_PREVIEW, says("Click the button below.")))
+    assert result["reply"] and "button" not in result["reply"].lower()
+
+
+def test_system_prompt_never_mentions_the_interface():
+    assert not set(genie.SYSTEM.lower().replace(".", " ").split()) & {"tap", "tapping", "button",
+                                                                      "buttons", "click", "app"}
+
+
+# ---------- options: code shows the list, and a pick adds that exact dish ----------
+
+def three_dishes(user_id):
+    dishes = [(d, r) for r in service.search(user_id) for d in r["dishes"]]
+    return dishes[:3]
+
+
+def show_three(user_id):
+    ids = [d["id"] for d, _ in three_dishes(user_id)]
+    return Script(calls(("search_restaurants", {})), calls(("show_options", {"dish_ids": ids})),
+                  says("Here are three good picks."))
+
+
+def test_options_are_listed_by_code_with_price_restaurant_and_time(person):
+    who = person()
+    result = chat(who, "suggest something", show_three(who[0]))
+    lines = result["options"].splitlines()
+    for number, (dish, restaurant) in enumerate(three_dishes(who[0]), 1):
+        line = next(l for l in lines if l.startswith(f"{number}. "))
+        assert dish["name"] in line and restaurant["name"] in line
+        assert f"Rs {dish['price']}" in line and f"{dish['eta_minutes']} minutes" in line
+    assert service.view_cart(who[0])["lines"] == []  # suggesting adds nothing
+
+
+def test_the_second_one_adds_the_second_dish(person):
+    who = person()
+    chat(who, "suggest something", show_three(who[0]))
+    second = three_dishes(who[0])[1][0]
+    model = Script(calls(("preview_order", {})), says("Ready."))
+    result = chat(who, "The second one!", model)
+    assert result["tool_calls"][0] == {**result["tool_calls"][0], "tool": "add_to_cart", "by": "code"}
+    assert [l["dish_id"] for l in service.view_cart(who[0])["lines"]] == [second["id"]]
+    assert second["name"] in model.sent[0]  # the model is told what was added
+    assert result["preview"]
+
+
+def test_model_cannot_add_the_picked_dish_a_second_time(person):
+    """Found live: code added the pick, then the model added it again (2 x instead of 1 x)."""
+    who = person()
+    chat(who, "suggest something", show_three(who[0]))
+    second = three_dishes(who[0])[1][0]
+    model = Script(calls(("add_to_cart", {"dish_id": second["id"]}), ("preview_order", {})),
+                   says("Ready."))
+    result = chat(who, "the second one", model)
+    refused = [t for t in result["tool_calls"] if t["by"] == "model" and t["tool"] == "add_to_cart"]
+    assert refused[0]["result"]["error"]["code"] == "ALREADY_ADDED"
+    assert service.view_cart(who[0])["lines"][0]["quantity"] == 1
+    assert "do not add it again" in model.sent[0]
+
+
+def test_a_pick_counts_only_for_the_options_just_shown(person):
+    who = person()
+    chat(who, "suggest something", show_three(who[0]))
+    chat(who, "hmm, let me think", Script(says("Take your time.")))
+    chat(who, "the second one", Script(says("Which one do you mean?")))
+    assert service.view_cart(who[0])["lines"] == []
+
+
+def test_options_must_come_from_search_results(person):
+    result = chat(person(), "suggest something",
+                  Script(calls(("show_options", {"dish_ids": ["D0001", "D0002"]})), says("Here.")))
+    assert result["options"] is None
+    assert result["tool_calls"][0]["result"]["error"]["code"] == "NOT_FOUND_IN_SEARCH"
+
+
+@pytest.mark.parametrize("text,number", [
+    ("the second one", 2), ("Second!", 2), ("2", 2), ("option 3", 3), ("number 1", 1),
+    ("the first", 1), ("3rd one please", 3),
+    ("the second one but spicier", None), ("two", None), ("4", None), ("yes", None),
+])
+def test_pick_number(text, number):
+    assert genie.pick_number(text) == number
 
 
 # ---------- the HTTP endpoint ----------

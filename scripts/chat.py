@@ -52,6 +52,8 @@ while True:
         print(f"  [{call['by']}] {call['tool']}({call['args']}) -> {mark}")
     if answer["reply"]:
         print(f"genie> {answer['reply']}")
+    if answer["options"]:
+        print(answer["options"])
     if answer["preview"]:
         print(answer["preview"])
     print()
