@@ -184,6 +184,11 @@ p { margin: 0 0 0.75rem; }
   .home { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
 }
 
+/* On phones the chat (and cart) come first, above the profile cards. */
+@media (max-width: 899px) {
+  .home > .column:last-child { order: -1; }
+}
+
 /* ---------- cards ---------- */
 
 .card {
