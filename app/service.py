@@ -210,7 +210,8 @@ def _checked_view(s, cart: Cart, user: User) -> dict:
     """Refuse a change that breaks the stated limit (the transaction is rolled back)."""
     view = _view(s, cart, user)
     if cart.max_total is not None and view["total"] > cart.max_total:
-        raise Refused("OVER_LIMIT", f"Total would be Rs {view['total']}, above your limit of Rs {cart.max_total}")
+        raise Refused("OVER_LIMIT", f"Total would be Rs {view['total']}, above your limit of Rs {cart.max_total}",
+                      total=view["total"], limit=cart.max_total)
     return view
 
 

@@ -51,6 +51,8 @@ Use the tools to search, read menus, fill the cart and call preview_order.
   show_options with 2 or 3 dish ids from the results. The list appears below your message,
   so do not repeat it; one short line is enough. Do not add anything to the cart yet.
 - If the user asks for something else, show different dishes: dishes already shown are refused.
+- Never name or suggest a dish in your own words: offer dishes only with show_options.
+  Never write dish or restaurant ids.
 - Add to the cart only when the user picks a dish or clearly asks for a specific one.
   Then call preview_order.
 - If the user mentions an allergy, pass it as exclude_allergens. If they give a price limit
@@ -83,6 +85,7 @@ class Conversation:
     found: dict = field(default_factory=dict)  # dish id -> dish seen in a search result
     shown: set = field(default_factory=set)  # dish ids in any option list we have shown
     preview_number: int = 0  # counts previews shown; a Confirm button names the one it belongs to
+    cart_names: set = field(default_factory=set)  # dish names in the cart, as a tool last showed it
 
 
 # Keyed by (user_id, conversation_id): a user can only ever reach their own conversations.
@@ -156,18 +159,52 @@ def asks_to_clear(text: str) -> bool:
     return ask is not None and not NEGATION.search(text[:ask.start()])
 
 
-def remove_ui_talk(text: str) -> str:
-    """Drop sentences that tell the user to use a screen. Other lines, such as a numbered
-    list, are kept exactly as they are."""
+def drop_sentences(text: str, unwanted) -> str:
+    """Drop each sentence for which unwanted(sentence) is true. Lines with nothing unwanted,
+    such as a numbered list, are kept exactly as they are."""
     kept = []
     for line in text.split("\n"):
-        if UI_TALK.search(line):
+        if unwanted(line):
             sentences = re.split(r"(?<=[.!?])\s+", line)
-            line = " ".join(s for s in sentences if not UI_TALK.search(s))
+            line = " ".join(s for s in sentences if not unwanted(s))
             if not line.strip():
                 continue
         kept.append(line)
     return "\n".join(kept).strip()
+
+
+def remove_ui_talk(text: str) -> str:
+    """Drop sentences that tell the user to use a screen."""
+    return drop_sentences(text, UI_TALK.search)
+
+
+def remove_dish_ids(text: str) -> str:
+    """Dish and restaurant ids (D2101, R001) are for tools, not for people."""
+    text = re.sub(r"\s*\(\s*[DR]\d{3,}\s*\)", "", text)        # "Kadai Paneer (D2114)"
+    text = re.sub(r"\(\s*[DR]\d{3,}\s*,\s*", "(", text)         # "(D2101, Rs 272)" -> "(Rs 272)"
+    text = re.sub(r"\b[DR]\d{3,}\b\s*", "", text)                # any other id
+    text = re.sub(r" +([.,!?)])", r"\1", text)                    # no space left before punctuation
+    return re.sub(r"  +", " ", text)
+
+
+def _base(name: str) -> str:
+    return name.split(" (")[0].lower()  # "Medu Vada (Regular)" -> "medu vada"
+
+
+def remove_unshown_dishes(text: str, convo: "Conversation", options: list | None) -> str:
+    """The model may name only dishes our code has shown in an option list (this turn's or an
+    earlier one) or that are in the cart. A sentence naming any other dish it saw in a search
+    result is dropped: dishes are offered with show_options, never in the model's own words."""
+    allowed = {_base(convo.found[d]["name"]) for d in convo.shown if d in convo.found}
+    allowed |= {_base(d["name"]) for d in options or []} | {_base(n) for n in convo.cart_names}
+    other = {_base(d["name"]) for d in convo.found.values()} - allowed
+
+    def offers_other(sentence: str) -> bool:
+        sentence = sentence.lower()
+        for name in allowed:  # "mysore masala dosa" is allowed even if "masala dosa" is not
+            sentence = sentence.replace(name, "")
+        return any(name in sentence for name in other)
+    return drop_sentences(text, offers_other)
 
 
 def format_preview(p: dict) -> str:
@@ -232,11 +269,11 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
             if number and number <= len(options_shown):
                 dish = options_shown[number - 1]
                 ok, refusal = await _add_pick(client, dish, trace)
-                if not ok and refusal.get("code") == "OTHER_RESTAURANT":
-                    reply = await _other_restaurant_reply(client, dish, trace)
+                if not ok:  # code explains the refusal; the model is not asked
+                    reply = await _refused_add_reply(client, dish, refusal, trace)
                     convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": reply}]
                     return _finish(convo, reply, None, None, trace)
-                text, picked = _pick_note(text, dish, number, ok, refusal)
+                text, picked = _pick_note(text, dish, number)
             return await _run_model(client, convo, text, trace, model, start, picked, may_clear)
     except Exception:  # anything unexpected, including errors raised inside the MCP client
         log.exception("Genie turn failed")
@@ -265,14 +302,27 @@ async def _add_pick(client, dish: dict, trace: list) -> tuple[bool, dict]:
     return ok, ({} if ok else result["error"])
 
 
-def _pick_note(text: str, dish: dict, number: int, ok: bool, refusal: dict) -> tuple[str, str | None]:
-    """The user's message with a note telling the model what our code did with the pick,
-    and the id of the dish added (None if it was refused)."""
-    if ok:
-        return (f"{text} [Genie already added option {number}, {dish['name']} ({dish['id']}), "
-                "to the cart: do not add it again. Call preview_order.]"), dish["id"]
-    return (f"{text} [Genie tried to add option {number}, {dish['name']}, but it was refused: "
-            f"{refusal.get('message')}]"), None
+def _pick_note(text: str, dish: dict, number: int) -> tuple[str, str]:
+    """The user's message with a note telling the model our code added the pick, and its id."""
+    return (f"{text} [Genie already added option {number}, {dish['name']} ({dish['id']}), "
+            "to the cart: do not add it again. Call preview_order.]"), dish["id"]
+
+
+async def _refused_add_reply(client, dish: dict | None, error: dict, trace: list) -> str:
+    """Code, not the model, explains a refused add_to_cart, from the refusal itself."""
+    name = dish["name"] if dish else "that dish"
+    if error.get("code") == "OTHER_RESTAURANT":
+        return await _other_restaurant_reply(client, dish, trace)
+    if error.get("code") == "OVER_LIMIT":
+        too_much = f"would make it Rs {error['total']}, above your limit of Rs {error['limit']}."
+        ok, cart = await call_tool(client, "view_cart", {})
+        trace.append({"tool": "view_cart", "args": {}, "ok": ok, "result": cart, "by": "code"})
+        if ok and cart["lines"]:
+            items = ", ".join(f"{line['quantity']} x {line['name']}" for line in cart["lines"])
+            return (f"Your cart already has {items}, Rs {cart['total']}. Adding {name} {too_much} "
+                    'Say "clear my cart" to start fresh, or raise the limit.')
+        return f"Adding {name} {too_much} Tell me a higher limit if you want it."
+    return f"I could not add {name}: {remove_dish_ids(error.get('message') or 'it was refused.')}"
 
 
 async def _other_restaurant_reply(client, dish: dict | None, trace: list) -> str:
@@ -295,7 +345,7 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
     tools.append(SHOW_OPTIONS)
     allowed = {t.name for t in tools}
     preview = options = None  # made in this turn; shown only if the turn finishes
-    other_restaurant_dish = None  # id of a dish the model tried to add from a second restaurant
+    refused_add = None  # (dish id, error) of an add_to_cart the model made that was refused
     city_closed = None  # set when a search found nothing because the whole city is closed
     for _ in range(MAX_STEPS):
         try:
@@ -308,12 +358,14 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             reply["text"], reply["raw"] = PREVIEW_REPLY, None
             return _finish(convo, reply["text"], preview, None, trace)
         if not reply["tool_calls"]:
-            clean = remove_ui_talk(reply["text"])
-            if clean != reply["text"]:  # keep the history free of it too
+            said = reply["text"]
+            clean = remove_unshown_dishes(remove_dish_ids(remove_ui_talk(said)), convo, options)
+            if clean != said:  # keep the history free of it too
                 reply["text"], reply["raw"] = clean, None
-            if not reply["text"]:  # Gemini sometimes sends an empty reply
+            if not reply["text"]:
                 reply["text"] = ("Here are some options." if options else
-                                 "Sorry, I did not catch that. Could you say it again?")
+                                 "Would you like me to show you some options?" if said.strip() else
+                                 "Sorry, I did not catch that. Could you say it again?")  # empty reply
             return _finish(convo, reply["text"], preview, options, trace)
 
         for call in reply["tool_calls"]:
@@ -341,16 +393,18 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
                 preview = result
             elif ok and call["name"] in CART_TOOLS:
                 preview = None  # the cart changed, so that preview is void
-            elif not ok and result["error"].get("code") == "OTHER_RESTAURANT":
-                other_restaurant_dish = call["args"].get("dish_id")
+            elif not ok and call["name"] == "add_to_cart" and result["error"].get("code") != "ALREADY_ADDED":
+                refused_add = (call["args"].get("dish_id"), result["error"])
+            if ok and "lines" in result:  # a cart view or a preview: remember what is in the cart
+                convo.cart_names = {line["name"] for line in result["lines"]}
             convo.messages.append({"role": "tool", "name": call["name"], "result": _for_model(result)})
         if city_closed:  # every call above got its result; code writes the reply, not the model
             text = _city_closed_reply(city_closed)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
-        if other_restaurant_dish:  # every call above got its result; now code writes the reply
-            dish = convo.found.get(other_restaurant_dish)  # None if it never came from a search
-            text = await _other_restaurant_reply(client, dish, trace)
+        if refused_add:  # every call above got its result; now code writes the reply
+            dish = convo.found.get(refused_add[0])  # None if it never came from a search
+            text = await _refused_add_reply(client, dish, refused_add[1], trace)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
     return _failed(convo, start, "Sorry, that took too many steps. Could you say it more simply?", trace)

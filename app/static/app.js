@@ -215,6 +215,7 @@ function showLoggedOut() {
 
 async function showLoggedIn() {
   showProfile(await api("GET", "/api/profile"));
+  await refreshCart();
   $("auth").hidden = true;
   $("home").hidden = false;
   $("user-bar").hidden = false;
@@ -308,10 +309,104 @@ $("logout").addEventListener("click", () => {
   });
 });
 
+// ---------- the cart panel ----------
+
+// Draw the cart from the server's cart view. Buttons are off while Genie answers.
+function showCart(cart) {
+  const empty = cart.lines.length === 0;
+  $("cart-empty").hidden = !empty;
+  $("clear-cart").hidden = empty;
+  $("cart-restaurant").hidden = empty;
+  $("cart-total").hidden = empty;
+  $("cart-restaurant").textContent = empty ? "" : `From ${cart.restaurant_name}`;
+  $("cart-total").textContent = `Total Rs ${cart.total}`;
+  $("cart-limit").hidden = cart.max_total === null;
+  $("cart-limit").textContent = `Your limit for this order: Rs ${cart.max_total}`;
+  $("cart-lines").replaceChildren(...cart.lines.map(cartLine));
+  $("cart-warnings").replaceChildren(...cart.warnings.map((warning) => {
+    const item = document.createElement("li");
+    item.textContent = warning;
+    return item;
+  }));
+  setCartDisabled(sending);
+}
+
+// One dish: name and price, then − quantity +, then the line total.
+function cartLine(line) {
+  const item = document.createElement("li");
+  item.className = "cart-line";
+
+  const name = document.createElement("span");
+  name.className = "name";
+  const price = document.createElement("span");
+  price.className = "price";
+  price.textContent = `Rs ${line.unit_price} each`;
+  name.append(line.name, price);
+
+  const stepper = document.createElement("span");
+  stepper.className = "stepper";
+  const count = document.createElement("output");
+  count.textContent = line.quantity;
+  stepper.append(
+    cartButton("−", `One less ${line.name}`, line.dish_id, line.quantity - 1),  // 0 removes it
+    count,
+    cartButton("+", `One more ${line.name}`, line.dish_id, line.quantity + 1),
+  );
+
+  const total = document.createElement("span");
+  total.className = "line-total";
+  total.textContent = `Rs ${line.line_total}`;
+  item.append(name, stepper, total);
+  return item;
+}
+
+function cartButton(text, label, dishId, quantity) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "secondary";
+  button.textContent = text;
+  button.setAttribute("aria-label", label);
+  button.addEventListener("click", () => changeCart("PATCH", `/api/cart/items/${encodeURIComponent(dishId)}`, { quantity }));
+  return button;
+}
+
+function setCartDisabled(disabled) {
+  for (const button of document.querySelectorAll(".cart button")) button.disabled = disabled;
+}
+
+async function refreshCart() {
+  try {
+    showCart(await api("GET", "/api/cart"));
+  } catch (error) {
+    say($("cart-message"), error.message, "error");
+    setCartDisabled(sending);
+  }
+}
+
+// A change made on the panel. It makes any waiting preview out of date (the server refuses
+// to place it), so the Confirm buttons go off too.
+async function changeCart(method, path, body) {
+  if (sending) return;
+  say($("cart-message"), "");
+  setCartDisabled(true);
+  try {
+    showCart(await api(method, path, body));
+    for (const button of document.querySelectorAll(".confirm-order")) button.disabled = true;
+  } catch (error) {
+    say($("cart-message"), error.message, "error");  // e.g. "Total would be Rs 816, above your limit of Rs 600"
+    await refreshCart();
+  }
+}
+
+$("clear-cart").addEventListener("click", () => changeCart("DELETE", "/api/cart"));
+
 // ---------- chat with Genie ----------
 
 // How the tool trace names who made each call.
 const CALLED_BY = { model: "Genie", code: "our code" };
+
+// Tools after which the cart panel is drawn again, while Genie is still answering.
+const CART_CHANGERS = new Set(["add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart", "place_order"]);
 
 function startNewChat() {
   conversationId = newId();
@@ -483,6 +578,8 @@ async function runTurn(userText, busyButton, busyText, request) {
   for (const button of confirms) button.disabled = true;  // a new turn makes every old preview stale
   input.disabled = true;
   $("new-chat").disabled = true;
+  setCartDisabled(true);
+  say($("cart-message"), "");
   $("chat-empty").hidden = true;
   addUserMessage(userText);
   const turn = addGenieTurn();
@@ -498,6 +595,7 @@ async function runTurn(userText, busyButton, busyText, request) {
 
   for (const button of confirms) button.disabled = true;  // withBusy turned the pressed one back on
   sending = false;
+  await refreshCart();  // also turns the cart buttons back on
   input.disabled = false;
   $("new-chat").disabled = false;
   input.focus();
@@ -511,7 +609,10 @@ function sendChat(text) {
     const response = await postTurn("/api/genie/chat/stream", { conversation_id: conversationId, message: text });
     let replied = false;
     await readEvents(response, (event, data) => {
-      if (event === "tool") addToolCall(turn, data);
+      if (event === "tool") {
+        addToolCall(turn, data);
+        if (data.ok && CART_CHANGERS.has(data.tool)) refreshCart();  // the panel follows live
+      }
       if (event === "reply") {
         showReply(turn, data);
         replied = true;

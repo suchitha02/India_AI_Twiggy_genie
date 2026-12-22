@@ -40,7 +40,7 @@ STATUS = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "EMAIL_TAKEN": 409}
 
 @app.exception_handler(Refused)
 def refused(_request, e: Refused):
-    return JSONResponse({"code": e.code, "message": e.message}, STATUS.get(e.code, 422))
+    return JSONResponse({"code": e.code, "message": e.message, **e.details}, STATUS.get(e.code, 422))
 
 
 @app.exception_handler(genie.Busy)

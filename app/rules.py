@@ -17,9 +17,10 @@ DIETS = {"veg", "jain", "eggetarian", "nonveg"}
 class Refused(Exception):
     """An operation the rules do not allow. `code` is machine readable."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, **details):
         super().__init__(message)
         self.code, self.message = code, message
+        self.details = details  # numbers a caller may need, e.g. the total and limit for OVER_LIMIT
 
 
 def normalise_allergens(names) -> list[str]:

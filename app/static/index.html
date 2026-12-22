@@ -158,9 +158,18 @@
               <button type="submit" class="primary">Send</button>
             </form>
           </div>
-          <div class="card placeholder">
-            <h2>Your cart</h2>
-            <p class="muted">Your cart will appear here, live.</p>
+          <div class="card cart" aria-labelledby="cart-title">
+            <div class="chat-head">
+              <h2 id="cart-title">Your cart</h2>
+              <button type="button" id="clear-cart" class="secondary" hidden>Clear cart</button>
+            </div>
+            <p id="cart-empty" class="muted">Your cart is empty. Ask Genie for something to eat.</p>
+            <p id="cart-restaurant" class="cart-restaurant" hidden></p>
+            <ul id="cart-lines" class="cart-lines"></ul>
+            <p id="cart-total" class="cart-total" hidden></p>
+            <p id="cart-limit" class="muted" hidden></p>
+            <ul id="cart-warnings" class="cart-warnings"></ul>
+            <p id="cart-message" class="message" role="status"></p>
           </div>
         </div>
       </div>

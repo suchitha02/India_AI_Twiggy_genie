@@ -21,7 +21,7 @@ def call(ctx: Context, fn, *args, **kwargs):
     try:
         return fn(user_id, *args, **kwargs)
     except Refused as e:
-        raise ToolError(json.dumps({"code": e.code, "message": e.message})) from None
+        raise ToolError(json.dumps({"code": e.code, "message": e.message, **e.details})) from None
 
 
 @mcp.tool()
