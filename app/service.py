@@ -331,19 +331,19 @@ def place_order(user_id: int, confirmation_id: str) -> dict:
         user = s.get(User, user_id)
         confirmation = s.get(Confirmation, confirmation_id)
         if not confirmation or confirmation.user_id != user_id:
-            raise Refused("BAD_CONFIRMATION", "Unknown confirmation id. Call preview_order first.")
+            raise Refused("BAD_CONFIRMATION", "This order preview is not known.")
         # A retry of a successful call gets the same order back, never a second one.
         if existing := s.query(Order).filter(Order.confirmation_id == confirmation_id).first():
             return _placed(existing)
         if confirmation.used:
             raise Refused("CONFIRMATION_USED", "This confirmation id was already used")
         if confirmation.expires_at < time.time():
-            raise Refused("CONFIRMATION_EXPIRED", "Confirmation expired. Call preview_order again.")
+            raise Refused("CONFIRMATION_EXPIRED", "This order preview has expired.")
         if confirmation.cart_version != cart.version:
-            raise Refused("CART_CHANGED", "Cart or profile changed since the preview. Call preview_order again.")
+            raise Refused("CART_CHANGED", "Your cart or profile changed since the preview.")
         view, eta, _ = _validate(s, user, cart)
         if view["total"] != confirmation.total:
-            raise Refused("PRICE_CHANGED", "Total changed since the preview. Call preview_order again.")
+            raise Refused("PRICE_CHANGED", "The total changed since the preview.")
 
         # Claim the id in one statement, so two simultaneous calls cannot both win.
         claimed = s.execute(update(Confirmation).where(
