@@ -84,6 +84,7 @@ class PlaceResult(BaseModel):
     order_id: str | None
     total: int
     confirmation_id: str
+    eta_minutes: int | None = None  # set once placed
     message: str
 
 

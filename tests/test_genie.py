@@ -329,6 +329,15 @@ def test_yes_still_works_without_the_model_seeing_the_id(person):
     assert len(service.order_history(who[0])) == 1
 
 
+def test_order_reply_says_placed_once(person):
+    who = person()
+    chat(who, "one D0001", Script(ADD_AND_PREVIEW, says("Ready.")))
+    reply = chat(who, "yes", Script())["reply"]
+    order = service.order_history(who[0])[0]
+    assert reply == (f"Order {order['order_id']} placed. Total Rs {order['total']}. "
+                     f"About {order['eta_minutes']} minutes.")
+
+
 # ---------- no talk of tapping, buttons or an app ----------
 
 LIST = """1. Button Mushroom Masala, Spice Hub, Rs 250, about 30 minutes

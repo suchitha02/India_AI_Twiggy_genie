@@ -461,7 +461,8 @@ async def _confirm(client, convo: Conversation, preview: dict, text: str, trace:
         show_again = preview | {"confirmation_id": result["confirmation_id"]}
         reply = f"This order is Rs {result['total']}, above Rs 2000. Please check it once more."
     else:
-        reply = f"Order {result['order_id']} placed. Total Rs {result['total']}. {result['message']}"
+        reply = (f"Order {result['order_id']} placed. Total Rs {result['total']}. "
+                 f"About {result['eta_minutes']} minutes.")
     # Tell the model what happened, so the next turn makes sense to it.
     convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": reply}]
     return _finish(convo, reply, show_again, None, trace)

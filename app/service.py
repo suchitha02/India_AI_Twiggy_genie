@@ -371,7 +371,7 @@ def place_order(user_id: int, confirmation_id: str) -> dict:
 
 def _placed(order: Order) -> dict:
     return {"status": "placed", "order_id": order.id, "total": order.total,
-            "confirmation_id": order.confirmation_id,
+            "confirmation_id": order.confirmation_id, "eta_minutes": order.eta_minutes,
             "message": f"Order placed. About {order.eta_minutes} minutes."}
 
 
