@@ -36,6 +36,8 @@ async def lifespan(_app):
 app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
 
 STATUS = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "EMAIL_TAKEN": 409}
+TRACK_TICK = 1.0  # seconds between reads of a tracked order's status
+KEEP_ALIVE = 15.0  # seconds of quiet before the tracking stream sends a comment line
 
 
 @app.exception_handler(Refused)
@@ -267,6 +269,33 @@ def orders(user=Depends(current_user)):
 @app.get("/api/orders/{order_id}")
 def track(order_id: str, user=Depends(current_user)):
     return service.track_order(user, order_id)
+
+
+@app.get("/api/orders/{order_id}/stream")
+async def track_stream(order_id: str, user=Depends(current_user)):
+    """Live tracking: one server-sent event per status change, closed at DELIVERED or
+    CANCELLED. Status is still worked out from the clock when read; this only reads it again
+    every TRACK_TICK seconds and sends it when it changed."""
+    # Another user's order: 404 here, before any event. The database is read in a worker thread.
+    first = await run_in_threadpool(service.track_order, user, order_id)
+
+    async def stream():
+        order, sent, quiet = first, None, 0.0
+        while True:
+            if order["status"] != sent:
+                sent, quiet = order["status"], 0.0
+                yield sse("status", order | {"can_cancel": sent in service.CANCELLABLE})
+                if sent in service.FINAL:
+                    return
+            elif quiet >= KEEP_ALIVE:  # a comment line, so proxies do not close a quiet stream
+                quiet = 0.0
+                yield ": still here\n\n"
+            await asyncio.sleep(TRACK_TICK)
+            quiet += TRACK_TICK
+            order = await run_in_threadpool(service.track_order, user, order_id)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.post("/api/orders/{order_id}/cancel")

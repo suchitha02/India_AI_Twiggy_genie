@@ -465,7 +465,10 @@ async def _confirm(client, convo: Conversation, preview: dict, text: str, trace:
                  f"About {result['eta_minutes']} minutes.")
     # Tell the model what happened, so the next turn makes sense to it.
     convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": reply}]
-    return _finish(convo, reply, show_again, None, trace)
+    answer = _finish(convo, reply, show_again, None, trace)
+    if ok and result["status"] == "placed":
+        answer["order_id"] = result["order_id"]  # the page tracks this order live
+    return answer
 
 
 def _finish(convo: Conversation, reply: str, preview: dict | None, options: list | None,
@@ -493,4 +496,5 @@ def _answer(convo: Conversation, reply: str, preview: dict | None, options: list
             "preview": format_preview(preview) if preview else None,
             "awaiting_yes": convo.pending is not None,
             "preview_number": convo.preview_number if convo.pending else None,
+            "order_id": None,  # set only by the reply that placed an order
             "tool_calls": trace}

@@ -16,6 +16,8 @@ HIGH_VALUE = 2000
 CONFIRM_SECONDS = 600
 MAX_QUANTITY = 50
 STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+CANCELLABLE = ("PLACED", "ACCEPTED")  # once the kitchen starts, it is too late
+FINAL = ("DELIVERED", "CANCELLED")  # the status never changes again
 STEP = int(os.getenv("SIM_STEP_SECONDS", "60"))
 
 
@@ -409,7 +411,9 @@ def order_history(user_id: int) -> list[dict]:
 def cancel_order(user_id: int, order_id: str) -> dict:
     with session() as s:
         order = _own_order(s, user_id, order_id)
-        if _status(order) not in ("PLACED", "ACCEPTED", "CANCELLED"):
-            raise Refused("TOO_LATE", f"Cannot cancel once the order is {_status(order)}")
+        status = _status(order)
+        if status not in CANCELLABLE + ("CANCELLED",):
+            words = status.lower().replace("_", " ")  # "OUT_FOR_DELIVERY" -> "out for delivery"
+            raise Refused("TOO_LATE", f"Too late to cancel: the order is already {words}.")
         order.cancelled = True
         return _order_dict(order)

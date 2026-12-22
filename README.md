@@ -11,10 +11,15 @@ uvicorn app.main:app --reload
 python -m pytest
 ```
 
-SQLite is used unless `DATABASE_URL` is set (see `.env.example`; `.env` is not loaded
-automatically, so export the variable). Use Postgres in production: its row locks handle
+SQLite is used unless `DATABASE_URL` is set (see `.env.example`; settings go in `.env`,
+which is loaded automatically). Use Postgres in production: its row locks handle
 simultaneous requests. The database is created and seeded on first start.
 API docs: http://localhost:8000/docs
+
+Orders are simulated: the status moves one stage every `SIM_STEP_SECONDS` (default 60), so an
+order goes PLACED > ACCEPTED > PREPARING > OUT_FOR_DELIVERY > DELIVERED in 4 minutes, and can be
+cancelled only in the first two. The ETA on the order card is the estimate quoted at checkout.
+The card notes "Demo simulation: each stage advances every minute".
 
 ## Get a test token
 
@@ -83,6 +88,7 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | M5 guardrails | Done in the backend |
 | M6 evals | Pending |
 | G1 streaming | Tool calls streamed to the page as they happen (server-sent events), shown as a trace under each reply. Word-by-word text streaming: not done |
+| G3 live tracking in chat | Done: after an order is placed, an order card in the chat is updated by server-sent events (GET /api/orders/{id}/stream) until DELIVERED or CANCELLED, with Cancel while allowed; resumes after a refresh; with no active order, the most recent one is shown as a final card (no stream). The simulator moves one stage every SIM_STEP_SECONDS (default 60), so it delivers in about 4 minutes, sooner than the ETA it shows (the checkout estimate); the card says it is a demo simulation |
 | Deployment, ARCHITECTURE.md | Pending |
 
 ## AI usage log
@@ -107,3 +113,5 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 22 Dec | Claude | Live bug: a persisted cart (Rs 544) plus a pick went over the Rs 600 limit, and the model blamed the dish and offered another dish by id and a wrong name (D2101 is Masala Dosa, not Mysore Masala Dosa). Now a refused add_to_cart (by code or model) gets a reply written by code from the refusal (OVER_LIMIT carries total and limit as numbers and lists the cart); the model's text has dish ids removed and loses any sentence naming a dish not shown in options or in the cart. 12 tests, failing first | _fill in_ |
 | 22 Dec | Claude | Step 5 cart panel: shows restaurant, lines with − / + buttons, total, limit and warnings, using the existing REST cart routes; redrawn live after cart tool calls and after every turn; locked while Genie answers; editing it turns waiting Confirm buttons off (the server already refuses that preview). 4 tests; checked in headless Edge at 1280 and 390 px with a scripted fake model, not yet with real Gemini | _fill in_ |
 | 22 Dec | Claude | The order reply said "placed" twice ("... placed. Total Rs 286. Order placed. About 52 minutes."). place_order now also returns eta_minutes, and Genie's code writes "Order X placed. Total Rs Y. About Z minutes." 1 test, failing first | _fill in_ |
+| 22 Dec | Claude | Step 5 live tracking: stream endpoint (status still worked out from the clock, read again each second, sent when it changes; 404 for another user's order); answers carry order_id; order card in the chat with Cancel only while PLACED or ACCEPTED; resumes active orders after login or refresh. TOO_LATE now says "Too late to cancel: the order is already preparing." 9 tests, 8 failing first (cancel while ACCEPTED already worked); checked in headless Edge at 1280 and 390 px with a scripted fake model and 3-second stages, not yet with real Gemini | _fill in_ |
+| 22 Dec | Claude | With no active order, the page shows the most recent order as a final card (status and total, no stream). Order card notes "Demo simulation: each stage advances every minute"; ETA labelled as quoted at checkout. Documented SIM_STEP_SECONDS in README and .env.example, and corrected the README line that said .env is not loaded. 3 tests; checked in headless Edge with a scripted fake model | _fill in_ |

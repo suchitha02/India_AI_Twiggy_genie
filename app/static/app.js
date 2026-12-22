@@ -198,6 +198,7 @@ async function removeChatAllergen(name, button) {
     const profile = await api("DELETE", `/api/profile/chat-allergens/${encodeURIComponent(name)}`);
     showChatAllergens(profile.chat_allergens);
     startNewChat();  // a new chat, so Genie does not pass the old allergy to its tools again
+    resumeTracking();
     say(message, `Removed ${text}. Started a new chat, so Genie forgets it.`, "success");
   } catch (error) {
     button.disabled = false;
@@ -216,6 +217,7 @@ function showLoggedOut() {
 async function showLoggedIn() {
   showProfile(await api("GET", "/api/profile"));
   await refreshCart();
+  resumeTracking();  // not awaited: the page does not wait for it
   $("auth").hidden = true;
   $("home").hidden = false;
   $("user-bar").hidden = false;
@@ -409,6 +411,7 @@ const CALLED_BY = { model: "Genie", code: "our code" };
 const CART_CHANGERS = new Set(["add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart", "place_order"]);
 
 function startNewChat() {
+  stopTracking();  // its order cards are cleared below
   conversationId = newId();
   $("chat-log").replaceChildren();
   $("chat-empty").hidden = false;
@@ -497,6 +500,7 @@ function showReply(turn, answer) {
   }
   if (answer.awaiting_yes && answer.preview_number) addConfirmButton(turn, answer.preview_number);
   finishTrace(turn);
+  if (answer.order_id) trackOrder(answer.order_id);  // a live order card under this reply
 }
 
 function addConfirmButton(turn, previewNumber) {
@@ -645,8 +649,146 @@ for (const button of document.querySelectorAll(".suggestion")) {
 
 $("new-chat").addEventListener("click", () => {
   startNewChat();
+  resumeTracking();
   $("chat-input").focus();
 });
+
+// ---------- live order tracking ----------
+
+const STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+const FINAL = ["DELIVERED", "CANCELLED"];  // the status never changes again
+const STATUS_NAMES = {
+  PLACED: "Placed", ACCEPTED: "Accepted", PREPARING: "Preparing",
+  OUT_FOR_DELIVERY: "Out for delivery", DELIVERED: "Delivered", CANCELLED: "Cancelled",
+};
+const tracking = new Map();  // order id -> the AbortController that stops its stream
+
+function stopTracking() {
+  for (const controller of tracking.values()) controller.abort();
+  tracking.clear();
+}
+
+// After login, a refresh or a new chat: a live card for every order that is still on its
+// way. With none, the most recent order as a final card, so the chat is not blank.
+async function resumeTracking() {
+  let orders;
+  try {
+    orders = await api("GET", "/api/orders");  // newest first
+  } catch {
+    return;  // the chat works without tracking
+  }
+  const active = orders.filter((order) => !FINAL.includes(order.status));
+  if (active.length === 0 && orders.length > 0) return showFinalOrder(orders[0]);
+  for (const order of active.reverse()) trackOrder(order.order_id);  // newest card at the bottom
+}
+
+// A delivered or cancelled order never changes again, so it needs no stream.
+function showFinalOrder(order) {
+  showOrder(addOrderCard(order.order_id), order);
+}
+
+// Show an order card and keep it up to date from the server's stream. We use fetch, not
+// EventSource, because the stream needs the Authorization header.
+async function trackOrder(orderId) {
+  if (tracking.has(orderId)) return;  // already has a card
+  const controller = new AbortController();
+  tracking.set(orderId, controller);
+  const card = addOrderCard(orderId);
+  let status = null;
+  while (!controller.signal.aborted) {
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/stream`,
+        { headers: jsonHeaders(), signal: controller.signal });
+      if (response.status === 401) return forgetLogin();
+      if (!response.ok) {  // e.g. not this user's order: trying again will not help
+        say(card.message, errorText(await response.json().catch(() => ({}))), "error");
+        break;
+      }
+      say(card.message, "");
+      await readEvents(response, (event, order) => {
+        if (event !== "status") return;
+        status = order.status;
+        showOrder(card, order);
+      });
+    } catch {
+      if (controller.signal.aborted) return;  // a new chat or logout stopped it
+    }
+    if (FINAL.includes(status)) break;  // the server closed the stream: nothing more will change
+    say(card.message, "Lost the live connection. Trying again…");
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+  }
+  if (tracking.get(orderId) === controller) tracking.delete(orderId);
+}
+
+function addOrderCard(orderId) {
+  const item = document.createElement("li");
+  item.className = "msg msg-genie";
+  const box = document.createElement("section");
+  box.className = "order-card";
+  box.setAttribute("aria-label", `Order ${orderId}`);
+
+  const title = document.createElement("h3");
+  title.textContent = `Order ${orderId}`;
+  const status = document.createElement("p");
+  status.className = "order-status";
+  status.setAttribute("role", "status");  // screen readers announce each change
+  status.textContent = "Connecting…";
+  const steps = document.createElement("ol");
+  steps.className = "order-steps";
+  for (const stage of STAGES) {
+    const step = document.createElement("li");
+    step.textContent = STATUS_NAMES[stage];
+    steps.append(step);
+  }
+  const eta = document.createElement("p");
+  eta.className = "muted";
+  const note = document.createElement("p");
+  note.className = "muted small";
+  note.textContent = "Demo simulation: each stage advances every minute";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "secondary";
+  cancel.textContent = "Cancel order";
+  cancel.hidden = true;
+  const message = document.createElement("p");
+  message.className = "message";
+
+  box.append(title, status, steps, eta, note, cancel, message);
+  item.append(box);
+  $("chat-log").append(item);
+  scrollChat();
+  const card = { status, steps, eta, cancel, message };
+  cancel.addEventListener("click", () => cancelOrder(orderId, card));
+  return card;
+}
+
+function showOrder(card, order) {
+  if (order.status !== card.shown) say(card.message, "");  // an old message no longer fits
+  card.shown = order.status;
+  card.status.textContent = STATUS_NAMES[order.status] || order.status;
+  const reached = STAGES.indexOf(order.status);  // -1 when cancelled
+  card.steps.hidden = order.status === "CANCELLED";
+  [...card.steps.children].forEach((step, index) => {
+    step.classList.toggle("done", index <= reached);
+    if (index === reached) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  });
+  card.eta.textContent = FINAL.includes(order.status) ? `Total Rs ${order.total}.`  // the ETA no longer matters
+    : `Estimated delivery: about ${order.eta_minutes} minutes after ordering (quoted at checkout). Total Rs ${order.total}.`;
+  card.cancel.hidden = !order.can_cancel;  // only while cancelling is allowed
+}
+
+function cancelOrder(orderId, card) {
+  say(card.message, "");
+  withBusy(card.cancel, "Cancelling…", async () => {
+    try {
+      showOrder(card, await api("POST", `/api/orders/${encodeURIComponent(orderId)}/cancel`));
+      say(card.message, "Order cancelled.", "success");
+    } catch (error) {
+      say(card.message, error.message, "error");  // e.g. "Too late to cancel: the order is already preparing."
+    }
+  });
+}
 
 // ---------- start ----------
 

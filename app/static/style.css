@@ -304,6 +304,37 @@ p { margin: 0 0 0.75rem; }
 
 .bubble .error { color: var(--tomato-dark); font-weight: 600; }
 
+/* ---------- live order card ---------- */
+
+.order-card {
+  width: min(100%, 30rem);
+  padding: 0.9rem 1rem;
+  border: var(--line);
+  border-radius: var(--radius);
+  background: var(--white);
+  box-shadow: 3px 3px 0 var(--tomato);
+}
+
+.order-card h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.order-card p { margin: 0.4rem 0 0; }
+.order-status { font-family: "Anton", sans-serif; font-size: 1.5rem; text-transform: uppercase; }
+
+.order-steps { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.6rem 0 0; padding: 0; list-style: none; }
+
+.order-steps li {
+  padding: 0.15rem 0.6rem;
+  border: 2px solid var(--brown-soft);
+  border-radius: 999px;
+  color: var(--brown-soft);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.order-steps li.done { border-color: var(--brown); background: var(--mango); color: var(--brown); }
+.order-steps li[aria-current] { background: var(--tomato); border-color: var(--tomato-dark); color: var(--white); }
+.order-card .secondary { margin-top: 0.6rem; }
+.order-card .small { font-size: 0.85rem; }
+
 /* The Confirm button under a preview. Once a newer turn starts it stays off: that preview is stale. */
 .confirm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
 .confirm-order:disabled:not([aria-busy]) { opacity: 0.45; cursor: not-allowed; box-shadow: none; transform: none; }
