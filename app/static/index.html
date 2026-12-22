@@ -132,9 +132,31 @@
         </div>
 
         <div class="column">
-          <div class="card placeholder">
-            <h2>Chat with Genie</h2>
-            <p class="muted">Coming in the next step.</p>
+          <div class="card chat">
+            <div class="chat-head">
+              <h2>Chat with Genie</h2>
+              <button type="button" id="new-chat" class="secondary">New chat</button>
+            </div>
+
+            <div id="chat-empty" class="chat-empty">
+              <p>Tell Genie what you feel like eating. Genie checks your diet, allergies and budget,
+                and shows you the order before anything is placed.</p>
+              <div class="suggestions">
+                <button type="button" class="suggestion">Something spicy under Rs 300</button>
+                <button type="button" class="suggestion">A light lunch, ready in 30 minutes</button>
+                <button type="button" class="suggestion">What's good near me?</button>
+              </div>
+            </div>
+
+            <ol id="chat-log" class="chat-log" role="log" aria-live="polite"
+                aria-label="Conversation with Genie"></ol>
+
+            <form id="chat-form" class="chat-form" novalidate>
+              <label for="chat-input" class="visually-hidden">Message to Genie</label>
+              <input id="chat-input" name="message" maxlength="2000" autocomplete="off"
+                     placeholder="Ask Genie for food…">
+              <button type="submit" class="primary">Send</button>
+            </form>
           </div>
           <div class="card placeholder">
             <h2>Your cart</h2>

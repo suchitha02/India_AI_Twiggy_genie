@@ -201,6 +201,124 @@ p { margin: 0 0 0.75rem; }
   box-shadow: none;
 }
 
+/* ---------- chat ---------- */
+
+.chat { display: flex; flex-direction: column; gap: 0.9rem; }
+
+.chat-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.chat-head h2 { margin: 0; }
+
+.chat-empty p { color: var(--brown-soft); }
+.suggestions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+.suggestion {
+  min-height: 42px;
+  padding: 0.35rem 0.95rem;
+  border: var(--line);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--brown);
+  font-weight: 600;
+  text-align: left;
+}
+
+.suggestion:hover { background: var(--mango); }
+
+/* The conversation scrolls inside the card, so the Send box stays in view. */
+.chat-log {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  max-height: 60vh;
+  margin: 0;
+  padding: 0 0.25rem 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.chat-log:empty { display: none; }
+
+@media (min-width: 900px) {
+  .chat-log { max-height: 34rem; }
+}
+
+.msg { display: flex; flex-direction: column; gap: 0.35rem; }
+.msg-user { align-items: flex-end; }
+.msg-genie { align-items: flex-start; }
+
+.bubble {
+  max-width: 90%;
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border: var(--line);
+  overflow-wrap: anywhere;
+}
+
+.bubble p { margin: 0; }
+.msg-user .bubble { background: var(--mango); border-radius: 16px 16px 4px 16px; font-weight: 600; }
+.msg-genie .bubble { background: var(--cream); border-radius: 16px 16px 16px 4px; }
+
+@media (max-width: 599px) {
+  .msg-genie .bubble, .trace { max-width: 100%; }  /* the preview needs the width on phones */
+  .bubble .options, .bubble .preview { padding: 0.5rem 0.6rem; }
+}
+
+/* Option lists and the order preview are written by our code, line by line. */
+.bubble .options, .bubble .preview {
+  margin-top: 0.6rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 10px;
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
+
+.bubble .options { background: var(--white); border: 2px dashed var(--brown); }
+.bubble .preview { background: var(--white); border: var(--line); box-shadow: 3px 3px 0 var(--tomato); font-weight: 600; }
+
+.bubble .error { color: var(--tomato-dark); font-weight: 600; }
+
+/* "Genie is thinking" with three dots that appear one by one */
+.thinking::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+
+/* The tool trace: every tool call, who made it, and whether it worked */
+.trace { max-width: 90%; font-size: 0.875rem; color: var(--brown-soft); }
+.trace summary { cursor: pointer; font-weight: 600; }
+.trace ul { margin: 0.35rem 0 0; padding: 0.5rem 0.75rem; list-style: none;
+            border-left: 3px solid var(--mango); background: var(--white); border-radius: 0 8px 8px 0; }
+.trace li { padding: 0.1rem 0; overflow-wrap: anywhere; }
+.trace li.ok { color: var(--success); }
+.trace li.refused { color: var(--tomato-dark); }
+.trace code { font-family: ui-monospace, Consolas, monospace; font-weight: 700; color: var(--brown); }
+.trace .who, .trace .args { color: var(--brown-soft); }
+.trace .reason { font-weight: 600; }
+
+.chat-form { display: flex; gap: 0.6rem; align-items: center; }
+.chat-form input { flex: 1; margin: 0; min-width: 0; }
+.chat-form input:disabled { background: var(--cream); }
+
+.secondary {
+  min-height: 38px;
+  padding: 0.3rem 0.9rem;
+  border: var(--line);
+  border-radius: 999px;
+  background: var(--cream);
+  color: var(--brown);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.secondary:hover { background: var(--mango); }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---------- tabs ---------- */
 
 .tabs {
@@ -377,5 +495,6 @@ button[aria-busy="true"]::before {
 
 @media (prefers-reduced-motion: reduce) {
   button[aria-busy="true"]::before { animation: none; }
+  .thinking::after { animation: none; content: "…"; }
   .primary { transition: none; }
 }

@@ -1,4 +1,6 @@
 """Web app: REST commerce API plus the MCP endpoint at /mcp."""
+import asyncio
+import json
 import os
 import time
 from pathlib import Path
@@ -7,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
@@ -39,6 +41,11 @@ STATUS = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "EMAIL_TAKEN": 409}
 @app.exception_handler(Refused)
 def refused(_request, e: Refused):
     return JSONResponse({"code": e.code, "message": e.message}, STATUS.get(e.code, 422))
+
+
+@app.exception_handler(genie.Busy)
+def busy(_request, e: genie.Busy):
+    return JSONResponse({"code": "BUSY", "message": str(e)}, 409)
 
 
 @app.middleware("http")
@@ -261,7 +268,54 @@ def cancel(order_id: str, user=Depends(current_user)):
 async def genie_chat(body: ChatMessage, user=Depends(current_user), authorization: str = Header()):
     """Talk to Genie. Async, because Genie calls this same server's /mcp while it waits."""
     token = authorization.partition(" ")[2].strip()
-    return await genie.chat(user, token, body.conversation_id, body.message)
+    genie.claim_turn(user, body.conversation_id)  # a second message meanwhile gets a 409
+    try:
+        return await genie.chat(user, token, body.conversation_id, body.message)
+    finally:
+        genie.release_turn(user, body.conversation_id)
+
+
+turn_tasks: set[asyncio.Task] = set()  # asyncio keeps only weak references to running tasks
+
+
+@app.post("/api/genie/chat/stream")
+async def genie_chat_stream(body: ChatMessage, user=Depends(current_user), authorization: str = Header()):
+    """Talk to Genie, with server-sent events: one `tool` event per tool call as it happens,
+    then one `reply` event (the same as /api/genie/chat gives, without tool_calls).
+
+    The turn runs as its own task, which releases the conversation when it ends. So the
+    turn finishes, and the conversation is free again, even if the page stops reading."""
+    token = authorization.partition(" ")[2].strip()
+    genie.claim_turn(user, body.conversation_id)  # before streaming, so "busy" is a plain 409
+    events: asyncio.Queue = asyncio.Queue()
+    task = asyncio.create_task(genie.chat(user, token, body.conversation_id, body.message,
+                                          on_tool=events.put_nowait))
+    turn_tasks.add(task)
+
+    def turn_done(_task):
+        turn_tasks.discard(task)
+        genie.release_turn(user, body.conversation_id)
+        events.put_nowait(None)  # tells the stream below that the turn is over
+
+    task.add_done_callback(turn_done)
+
+    async def stream():
+        while (entry := await events.get()) is not None:
+            yield sse("tool", genie.public_tool(entry))
+        try:
+            answer = task.result()
+        except Exception:  # genie.chat catches errors itself; this is only a last resort
+            answer = {"reply": "Sorry, something went wrong on my side. Please try again.",
+                      "options": None, "preview": None, "awaiting_yes": False}
+        answer.pop("tool_calls", None)  # already sent, one event each
+        yield sse("reply", answer)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 app.mount("/", mcp_app)

@@ -4,7 +4,8 @@
 const $ = (id) => document.getElementById(id);
 
 let token = localStorage.getItem("token");  // the login token, sent as "Authorization: Bearer"
-let conversationId = newId();                // the chat (next step) uses this; a new one forgets the old chat
+let conversationId = newId();                // a new one starts a new chat, which Genie sees fresh
+let sending = false;                         // true while Genie answers: one message at a time
 
 // Plain messages for the fields the server checks, instead of its technical wording.
 const FIELD_HELP = {
@@ -33,9 +34,14 @@ function chipText(allergen) {
 
 // ---------- talking to the server ----------
 
-async function api(method, path, body) {
+function jsonHeaders() {
   const headers = { "Content-Type": "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function api(method, path, body) {
+  const headers = jsonHeaders();
   let response;
   try {
     response = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
@@ -191,8 +197,8 @@ async function removeChatAllergen(name, button) {
   try {
     const profile = await api("DELETE", `/api/profile/chat-allergens/${encodeURIComponent(name)}`);
     showChatAllergens(profile.chat_allergens);
-    conversationId = newId();  // a new chat, so Genie does not pass the old allergy to its tools again
-    say(message, `Removed ${text}. Your next chat with Genie starts fresh.`, "success");
+    startNewChat();  // a new chat, so Genie does not pass the old allergy to its tools again
+    say(message, `Removed ${text}. Started a new chat, so Genie forgets it.`, "success");
   } catch (error) {
     button.disabled = false;
     say(message, error.message, "error");
@@ -217,14 +223,14 @@ async function showLoggedIn() {
 function forgetLogin() {
   token = null;
   localStorage.removeItem("token");
-  conversationId = newId();
+  startNewChat();
   showLoggedOut();
 }
 
 async function logIn(newToken) {
   token = newToken;
   localStorage.setItem("token", token);
-  conversationId = newId();
+  startNewChat();
   await showLoggedIn();
 }
 
@@ -300,6 +306,203 @@ $("logout").addEventListener("click", () => {
     }
     forgetLogin();
   });
+});
+
+// ---------- chat with Genie ----------
+
+// How the tool trace names who made each call.
+const CALLED_BY = { model: "Genie", code: "our code" };
+
+function startNewChat() {
+  conversationId = newId();
+  $("chat-log").replaceChildren();
+  $("chat-empty").hidden = false;
+}
+
+function scrollChat() {
+  const log = $("chat-log");
+  log.scrollTop = log.scrollHeight;
+}
+
+function addUserMessage(text) {
+  const item = document.createElement("li");
+  item.className = "msg msg-user";
+  const bubble = document.createElement("p");
+  bubble.className = "bubble";
+  bubble.textContent = text;
+  item.append(bubble);
+  $("chat-log").append(item);
+}
+
+// Genie's turn: a tool trace that grows as tools run, then the reply.
+function addGenieTurn() {
+  const item = document.createElement("li");
+  item.className = "msg msg-genie";
+
+  const trace = document.createElement("details");
+  trace.className = "trace";
+  trace.open = true;
+  trace.hidden = true;  // shown once the first tool runs
+  const summary = document.createElement("summary");
+  summary.textContent = "Working…";
+  const tools = document.createElement("ul");
+  trace.append(summary, tools);
+
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  const text = document.createElement("p");
+  text.className = "thinking";
+  text.textContent = "Genie is thinking";
+  bubble.append(text);
+
+  item.append(trace, bubble);
+  $("chat-log").append(item);
+  return { item, trace, summary, tools, bubble, text };
+}
+
+function addToolCall(turn, call) {
+  const line = document.createElement("li");
+  line.className = call.ok ? "ok" : "refused";
+  const name = document.createElement("code");
+  name.textContent = call.tool;
+  const who = document.createElement("span");
+  who.className = "who";
+  who.textContent = ` by ${CALLED_BY[call.by] || call.by}`;
+  line.append(call.ok ? "✓ " : "✗ ", name, who);
+  const args = JSON.stringify(call.args);
+  if (args !== "{}") {
+    const detail = document.createElement("span");
+    detail.className = "args";
+    detail.textContent = ` ${args.length > 80 ? args.slice(0, 77) + "…" : args}`;
+    line.append(detail);
+  }
+  if (call.error) {
+    const reason = document.createElement("span");
+    reason.className = "reason";
+    reason.textContent = ` ${call.error}`;
+    line.append(reason);
+  }
+  turn.tools.append(line);
+  turn.trace.hidden = false;
+  scrollChat();
+}
+
+// The reply, options and preview are all plain text; options and the preview are written by
+// our code on the server, line by line, so they keep their line breaks.
+function showReply(turn, answer) {
+  turn.text.className = "";
+  turn.text.textContent = answer.reply;
+  for (const [field, className] of [["options", "options"], ["preview", "preview"]]) {
+    if (answer[field]) {
+      const block = document.createElement("p");
+      block.className = className;
+      block.textContent = answer[field];
+      turn.bubble.append(block);
+    }
+  }
+  finishTrace(turn);
+}
+
+function showChatError(turn, message) {
+  turn.text.className = "error";
+  turn.text.textContent = message;
+  finishTrace(turn);
+}
+
+// After the reply, fold the trace away, but keep the tool names in its summary.
+function finishTrace(turn) {
+  const names = [...turn.tools.querySelectorAll("code")].map((code) => code.textContent);
+  if (names.length === 0) return turn.trace.remove();
+  turn.summary.textContent = `Tools used: ${names.join(", ")}`;
+  turn.trace.open = false;
+  scrollChat();
+}
+
+// Read server-sent events: blocks of "event: x" and "data: {...}" lines, ended by a blank line.
+async function readEvents(response, onEvent) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    let end;
+    while ((end = buffer.indexOf("\n\n")) !== -1) {
+      const block = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const fields = {};
+      for (const line of block.split("\n")) {
+        const colon = line.indexOf(": ");
+        if (colon > 0) fields[line.slice(0, colon)] = line.slice(colon + 2);
+      }
+      if (fields.event && fields.data) onEvent(fields.event, JSON.parse(fields.data));
+    }
+  }
+}
+
+async function sendChat(text) {
+  if (sending || !text) return;
+  sending = true;
+  const form = $("chat-form");
+  const input = $("chat-input");
+  input.value = "";
+  input.disabled = true;
+  $("new-chat").disabled = true;
+  $("chat-empty").hidden = true;
+  addUserMessage(text);
+  const turn = addGenieTurn();
+  scrollChat();
+
+  await withBusy(form.querySelector("[type=submit]"), "Wait…", async () => {  // short: fits on phones
+    try {
+      let response;
+      try {
+        response = await fetch("/api/genie/chat/stream", {
+          method: "POST", headers: jsonHeaders(),
+          body: JSON.stringify({ conversation_id: conversationId, message: text }),
+        });
+      } catch {
+        throw new Error("Could not reach the server. Check your connection and try again.");
+      }
+      if (response.status === 401) {
+        forgetLogin();
+        throw new Error("Please log in again.");
+      }
+      if (!response.ok) throw new Error(errorText(await response.json().catch(() => ({}))));
+
+      let replied = false;
+      await readEvents(response, (event, data) => {
+        if (event === "tool") addToolCall(turn, data);
+        if (event === "reply") {
+          showReply(turn, data);
+          replied = true;
+        }
+      });
+      if (!replied) throw new Error("The reply was cut off. Please try again.");
+    } catch (error) {
+      showChatError(turn, error.message);
+    }
+  });
+
+  sending = false;
+  input.disabled = false;
+  $("new-chat").disabled = false;
+  input.focus();
+}
+
+$("chat-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendChat($("chat-input").value.trim());
+});
+
+for (const button of document.querySelectorAll(".suggestion")) {
+  button.addEventListener("click", () => sendChat(button.textContent));
+}
+
+$("new-chat").addEventListener("click", () => {
+  startNewChat();
+  $("chat-input").focus();
 });
 
 // ---------- start ----------

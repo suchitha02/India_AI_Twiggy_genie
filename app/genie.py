@@ -86,6 +86,47 @@ class Conversation:
 
 # Keyed by (user_id, conversation_id): a user can only ever reach their own conversations.
 conversations: dict[tuple[int, str], Conversation] = {}
+running: set[tuple[int, str]] = set()  # conversations with a turn in progress
+
+
+class Busy(Exception):
+    """A second message arrived while Genie was still answering the first."""
+
+
+def claim_turn(user_id: int, conversation_id: str):
+    """Mark a turn as running, or raise Busy if one already is. One turn at a time, so two
+    messages cannot both act on the same preview, options and cart. There is no await in
+    here, so two requests cannot both pass the check."""
+    key = (user_id, conversation_id)
+    if key in running:
+        raise Busy("Genie is still answering your last message. Please wait for the reply.")
+    running.add(key)
+
+
+def release_turn(user_id: int, conversation_id: str):
+    running.discard((user_id, conversation_id))
+
+
+class Trace(list):
+    """The tool calls of one turn. Also tells `on_tool` about each one as it happens,
+    which is how the page sees them live."""
+
+    def __init__(self, on_tool=None):
+        super().__init__()
+        self.on_tool = on_tool
+
+    def append(self, entry: dict):
+        super().append(entry)
+        if self.on_tool:
+            self.on_tool(entry)
+
+
+def public_tool(entry: dict) -> dict:
+    """What the page may see of a tool call: never the confirmation id, and not the full
+    result (a search result is large); only whether it worked and, if not, why."""
+    error = None if entry["ok"] else entry["result"]["error"].get("message")
+    args = {k: v for k, v in entry["args"].items() if k != "confirmation_id"}
+    return {"tool": entry["tool"], "by": entry["by"], "ok": entry["ok"], "args": args, "error": error}
 
 
 def _words(text: str) -> str:
@@ -164,8 +205,10 @@ async def call_tool(client, name: str, args: dict) -> tuple[bool, dict]:
     return True, result.structured_content
 
 
-async def chat(user_id: int, token: str, conversation_id: str, text: str, model=None) -> dict:
-    """One user message in, one Genie reply out. `model` is replaceable for tests.
+async def chat(user_id: int, token: str, conversation_id: str, text: str, model=None,
+               on_tool=None) -> dict:
+    """One user message in, one Genie reply out. `model` is replaceable for tests, and
+    `on_tool(entry)` is called for each tool call as it happens (for streaming).
     A turn either finishes, or is undone completely (see _failed)."""
     model = model or llm.ask
     convo = conversations.setdefault((user_id, conversation_id), Conversation())
@@ -173,7 +216,7 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
     preview_shown, convo.pending = convo.pending, None
     options_shown, convo.options = convo.options, None
     start = len(convo.messages)
-    trace = []
+    trace = Trace(on_tool)
     try:
         async with mcp_client(token) as client:
             if preview_shown and is_yes(text):
