@@ -82,6 +82,7 @@ class Conversation:
     options: list | None = None  # the numbered dishes in our last reply, waiting for a pick
     found: dict = field(default_factory=dict)  # dish id -> dish seen in a search result
     shown: set = field(default_factory=set)  # dish ids in any option list we have shown
+    preview_number: int = 0  # counts previews shown; a Confirm button names the one it belongs to
 
 
 # Keyed by (user_id, conversation_id): a user can only ever reach their own conversations.
@@ -91,6 +92,10 @@ running: set[tuple[int, str]] = set()  # conversations with a turn in progress
 
 class Busy(Exception):
     """A second message arrived while Genie was still answering the first."""
+
+
+class StalePreview(Exception):
+    """A Confirm button for a preview that is no longer the one waiting for a yes."""
 
 
 def claim_turn(user_id: int, conversation_id: str):
@@ -236,6 +241,17 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
     except Exception:  # anything unexpected, including errors raised inside the MCP client
         log.exception("Genie turn failed")
         return _failed(convo, start, "Sorry, something went wrong on my side. Please try again.", trace)
+
+
+async def confirm(user_id: int, token: str, conversation_id: str, preview_number: int,
+                  on_tool=None) -> dict:
+    """The Confirm button. Only the preview waiting now can be confirmed: an older button, or
+    one pressed after any other message, raises StalePreview. Then it is exactly a "yes"."""
+    convo = conversations.get((user_id, conversation_id))
+    if not convo or not convo.pending or convo.preview_number != preview_number:
+        raise StalePreview("This preview is no longer the latest one. Please check the newest "
+                           "preview before you confirm.")
+    return await chat(user_id, token, conversation_id, "yes", on_tool=on_tool)
 
 
 async def _add_pick(client, dish: dict, trace: list) -> tuple[bool, dict]:
@@ -402,6 +418,8 @@ def _finish(convo: Conversation, reply: str, preview: dict | None, options: list
     """The only place a preview or an option list starts waiting: the ones in this very reply."""
     convo.pending, convo.options = preview, options
     convo.shown.update(d["id"] for d in options or [])
+    if preview:
+        convo.preview_number += 1  # a new preview: every older Confirm button is now stale
     return _answer(convo, reply, preview, options, trace)
 
 
@@ -418,4 +436,6 @@ def _answer(convo: Conversation, reply: str, preview: dict | None, options: list
     return {"reply": reply,
             "options": format_options(options) if options else None,
             "preview": format_preview(preview) if preview else None,
-            "awaiting_yes": convo.pending is not None, "tool_calls": trace}
+            "awaiting_yes": convo.pending is not None,
+            "preview_number": convo.preview_number if convo.pending else None,
+            "tool_calls": trace}

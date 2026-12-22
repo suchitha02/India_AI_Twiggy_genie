@@ -48,6 +48,11 @@ def busy(_request, e: genie.Busy):
     return JSONResponse({"code": "BUSY", "message": str(e)}, 409)
 
 
+@app.exception_handler(genie.StalePreview)
+def stale_preview(_request, e: genie.StalePreview):
+    return JSONResponse({"code": "STALE_PREVIEW", "message": str(e)}, 409)
+
+
 @app.middleware("http")
 async def require_token_for_mcp(request: Request, call_next):
     if request.url.path.rstrip("/") == "/mcp":
@@ -137,6 +142,11 @@ class Place(BaseModel):
 class ChatMessage(BaseModel):
     conversation_id: str = Field(min_length=1, max_length=100)
     message: str = Field(min_length=1, max_length=2000)
+
+
+class ConfirmPreview(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=100)
+    preview_number: int
 
 
 @app.get("/health")
@@ -273,6 +283,19 @@ async def genie_chat(body: ChatMessage, user=Depends(current_user), authorizatio
         return await genie.chat(user, token, body.conversation_id, body.message)
     finally:
         genie.release_turn(user, body.conversation_id)
+
+
+@app.post("/api/genie/confirm")
+async def genie_confirm(body: ConfirmPreview, user=Depends(current_user), authorization: str = Header()):
+    """The Confirm button under a preview. Our code places the order, by the same path as
+    typing yes; the model is not asked. Tool calls come back in the same form as the stream."""
+    token = authorization.partition(" ")[2].strip()
+    genie.claim_turn(user, body.conversation_id)
+    try:
+        answer = await genie.confirm(user, token, body.conversation_id, body.preview_number)
+    finally:
+        genie.release_turn(user, body.conversation_id)
+    return answer | {"tool_calls": [genie.public_tool(entry) for entry in answer["tool_calls"]]}
 
 
 turn_tasks: set[asyncio.Task] = set()  # asyncio keeps only weak references to running tasks

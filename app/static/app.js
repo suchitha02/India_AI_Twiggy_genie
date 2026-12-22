@@ -400,7 +400,23 @@ function showReply(turn, answer) {
       turn.bubble.append(block);
     }
   }
+  if (answer.awaiting_yes && answer.preview_number) addConfirmButton(turn, answer.preview_number);
   finishTrace(turn);
+}
+
+function addConfirmButton(turn, previewNumber) {
+  const row = document.createElement("div");
+  row.className = "confirm-row";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "primary confirm-order";
+  button.textContent = "Confirm order";
+  button.addEventListener("click", () => confirmOrder(previewNumber, button));
+  const hint = document.createElement("span");
+  hint.className = "muted";
+  hint.textContent = "or type yes";
+  row.append(button, hint);
+  turn.bubble.append(row);
 }
 
 function showChatError(turn, message) {
@@ -441,54 +457,80 @@ async function readEvents(response, onEvent) {
   }
 }
 
-async function sendChat(text) {
-  if (sending || !text) return;
+// POST to a chat endpoint. Returns the response, or throws an Error with a message for the user.
+async function postTurn(path, body) {
+  let response;
+  try {
+    response = await fetch(path, { method: "POST", headers: jsonHeaders(), body: JSON.stringify(body) });
+  } catch {
+    throw new Error("Could not reach the server. Check your connection and try again.");
+  }
+  if (response.status === 401) {
+    forgetLogin();
+    throw new Error("Please log in again.");
+  }
+  if (!response.ok) throw new Error(errorText(await response.json().catch(() => ({}))));
+  return response;
+}
+
+// One turn at a time: while Genie answers, Send, New chat and every Confirm button are off.
+// `request(turn)` does the talking; `busyButton` shows the spinner.
+async function runTurn(userText, busyButton, busyText, request) {
+  if (sending) return;
   sending = true;
-  const form = $("chat-form");
   const input = $("chat-input");
-  input.value = "";
+  const confirms = [...document.querySelectorAll(".confirm-order")];
+  for (const button of confirms) button.disabled = true;  // a new turn makes every old preview stale
   input.disabled = true;
   $("new-chat").disabled = true;
   $("chat-empty").hidden = true;
-  addUserMessage(text);
+  addUserMessage(userText);
   const turn = addGenieTurn();
   scrollChat();
 
-  await withBusy(form.querySelector("[type=submit]"), "Wait…", async () => {  // short: fits on phones
+  await withBusy(busyButton, busyText, async () => {
     try {
-      let response;
-      try {
-        response = await fetch("/api/genie/chat/stream", {
-          method: "POST", headers: jsonHeaders(),
-          body: JSON.stringify({ conversation_id: conversationId, message: text }),
-        });
-      } catch {
-        throw new Error("Could not reach the server. Check your connection and try again.");
-      }
-      if (response.status === 401) {
-        forgetLogin();
-        throw new Error("Please log in again.");
-      }
-      if (!response.ok) throw new Error(errorText(await response.json().catch(() => ({}))));
-
-      let replied = false;
-      await readEvents(response, (event, data) => {
-        if (event === "tool") addToolCall(turn, data);
-        if (event === "reply") {
-          showReply(turn, data);
-          replied = true;
-        }
-      });
-      if (!replied) throw new Error("The reply was cut off. Please try again.");
+      await request(turn);
     } catch (error) {
       showChatError(turn, error.message);
     }
   });
 
+  for (const button of confirms) button.disabled = true;  // withBusy turned the pressed one back on
   sending = false;
   input.disabled = false;
   $("new-chat").disabled = false;
   input.focus();
+}
+
+function sendChat(text) {
+  if (!text) return;
+  $("chat-input").value = "";
+  const send = $("chat-form").querySelector("[type=submit]");
+  return runTurn(text, send, "Wait…", async (turn) => {  // "Wait…" is short: it fits on phones
+    const response = await postTurn("/api/genie/chat/stream", { conversation_id: conversationId, message: text });
+    let replied = false;
+    await readEvents(response, (event, data) => {
+      if (event === "tool") addToolCall(turn, data);
+      if (event === "reply") {
+        showReply(turn, data);
+        replied = true;
+      }
+    });
+    if (!replied) throw new Error("The reply was cut off. Please try again.");
+  });
+}
+
+// The Confirm button: our code places the order, the same way as typing yes. The server
+// refuses a button whose preview is no longer the one waiting.
+function confirmOrder(previewNumber, button) {
+  return runTurn("Confirm order", button, "Placing…", async (turn) => {
+    const response = await postTurn("/api/genie/confirm",
+      { conversation_id: conversationId, preview_number: previewNumber });
+    const answer = await response.json();
+    for (const call of answer.tool_calls) addToolCall(turn, call);
+    showReply(turn, answer);
+  });
 }
 
 $("chat-form").addEventListener("submit", (event) => {

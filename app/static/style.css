@@ -282,6 +282,10 @@ p { margin: 0 0 0.75rem; }
 
 .bubble .error { color: var(--tomato-dark); font-weight: 600; }
 
+/* The Confirm button under a preview. Once a newer turn starts it stays off: that preview is stale. */
+.confirm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
+.confirm-order:disabled:not([aria-busy]) { opacity: 0.45; cursor: not-allowed; box-shadow: none; transform: none; }
+
 /* "Genie is thinking" with three dots that appear one by one */
 .thinking::after { content: ""; animation: dots 1.2s steps(4) infinite; }
 @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
