@@ -31,11 +31,15 @@ def search_restaurants(ctx: Context, query: str = "", cuisine: str = "", veg_onl
                        max_spice: int | None = None,
                        exclude_allergens: list[str] | None = None) -> SearchResult:
     """Find open restaurants in the user's city with dishes safe for their diet and allergies.
-    `query` matches words in dish or restaurant names. Spice runs from 0 to 5."""
-    return SearchResult(restaurants=call(
+    `query` matches words in dish or restaurant names. Spice runs from 0 to 5.
+    If nothing is found because every restaurant in the city is closed, city_closed says when
+    the first one opens."""
+    restaurants = call(
         ctx, service.search, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
         min_rating=min_rating, max_eta=max_eta_minutes, min_spice=min_spice, max_spice=max_spice,
-        exclude_allergens=exclude_allergens))
+        exclude_allergens=exclude_allergens)
+    closed = None if restaurants else call(ctx, service.city_closed)
+    return SearchResult(restaurants=restaurants, city_closed=closed)
 
 
 @mcp.tool()

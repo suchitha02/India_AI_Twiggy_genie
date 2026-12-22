@@ -64,11 +64,16 @@ def dish_problems(dish, diet: str, allergens) -> list[str]:
     return problems
 
 
+def now_ist() -> datetime:
+    """The current time in India. Tests replace this to choose the time of day."""
+    return datetime.now(IST)
+
+
 def is_open(restaurant, now: datetime | None = None) -> bool:
     """Open flag AND within opening hours in IST. Handles hours that cross midnight."""
     if not restaurant.is_open:
         return False
-    time = (now or datetime.now(IST)).astimezone(IST).strftime("%H:%M")
+    time = (now or now_ist()).astimezone(IST).strftime("%H:%M")
     start, end = restaurant.open_hours.split("-")
     if start <= end:
         return start <= time < end

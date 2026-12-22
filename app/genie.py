@@ -280,6 +280,7 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
     allowed = {t.name for t in tools}
     preview = options = None  # made in this turn; shown only if the turn finishes
     other_restaurant_dish = None  # id of a dish the model tried to add from a second restaurant
+    city_closed = None  # set when a search found nothing because the whole city is closed
     for _ in range(MAX_STEPS):
         try:
             reply = await model(SYSTEM, convo.messages, tools)
@@ -319,6 +320,7 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
                           "result": result, "by": "model"})
             if ok and call["name"] == "search_restaurants":
                 _remember_found(convo, result, call["args"])
+                city_closed = result.get("city_closed") or city_closed
             elif ok and call["name"] == "preview_order":
                 preview = result
             elif ok and call["name"] in CART_TOOLS:
@@ -326,12 +328,24 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             elif not ok and result["error"].get("code") == "OTHER_RESTAURANT":
                 other_restaurant_dish = call["args"].get("dish_id")
             convo.messages.append({"role": "tool", "name": call["name"], "result": _for_model(result)})
+        if city_closed:  # every call above got its result; code writes the reply, not the model
+            text = _city_closed_reply(city_closed)
+            convo.messages.append({"role": "model", "text": text})
+            return _finish(convo, text, None, None, trace)
         if other_restaurant_dish:  # every call above got its result; now code writes the reply
             dish = convo.found.get(other_restaurant_dish)  # None if it never came from a search
             text = await _other_restaurant_reply(client, dish, trace)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
     return _failed(convo, start, "Sorry, that took too many steps. Could you say it more simply?", trace)
+
+
+def _city_closed_reply(closed: dict) -> str:
+    hours, minutes = divmod(closed["opens_in_minutes"], 60)
+    wait = " ".join(part for part in (f"{hours} h" if hours else "", f"{minutes} min" if minutes else "") if part)
+    return (f"All restaurants in {closed['city']} are closed right now. The first ones open at "
+            f"{closed['opens_at']} {closed['day']}, in about {wait}. "
+            "Ask me again then and I will find you something.")
 
 
 def _for_model(result: dict) -> dict:

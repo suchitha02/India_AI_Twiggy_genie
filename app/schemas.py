@@ -26,8 +26,16 @@ class RestaurantMatch(BaseModel):
     dishes: list[SearchDish]
 
 
+class CityClosed(BaseModel):
+    city: str
+    opens_at: str  # HH:MM, India time
+    day: str  # "today" or "tomorrow"
+    opens_in_minutes: int
+
+
 class SearchResult(BaseModel):
     restaurants: list[RestaurantMatch]
+    city_closed: CityClosed | None = None  # set only when nothing was found because all are closed
 
 
 class MenuDish(DishInfo):

@@ -3,6 +3,7 @@ so no route can skip a rule."""
 import os
 import secrets
 import time
+from datetime import timedelta
 from functools import wraps
 
 from sqlalchemy import update
@@ -120,6 +121,29 @@ def search(user_id: int, query="", cuisine="", veg_only=False, max_price=None, m
         for entry in results:
             entry["dishes"] = sorted(entry["dishes"], key=lambda d: (-d["rating"], d["price"]))[:5]
         return results
+
+
+def city_closed(user_id: int) -> dict | None:
+    """None if any restaurant in the user's city is open now. Otherwise, when the first one
+    opens: {"city", "opens_at" (HH:MM, India time), "day" (today or tomorrow), "opens_in_minutes"}.
+    Restaurants flagged as closed (not just outside their hours) never count."""
+    now = rules.now_ist()
+    with session() as s:
+        city = s.get(User, user_id).city
+        restaurants = s.query(Restaurant).filter(Restaurant.city == city, Restaurant.is_open).all()
+        if not restaurants or any(rules.is_open(r, now) for r in restaurants):
+            return None
+        openings = []
+        for restaurant in restaurants:
+            hour, minute = map(int, restaurant.open_hours.split("-")[0].split(":"))
+            opening = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if opening <= now:
+                opening += timedelta(days=1)  # today's opening has passed: the next is tomorrow
+            openings.append(opening)
+        first = min(openings)
+        return {"city": city, "opens_at": first.strftime("%H:%M"),
+                "day": "today" if first.date() == now.date() else "tomorrow",
+                "opens_in_minutes": int((first - now).total_seconds() // 60)}
 
 
 def menu(user_id: int, restaurant_id: str) -> dict:
