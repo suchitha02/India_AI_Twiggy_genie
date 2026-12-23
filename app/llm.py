@@ -3,7 +3,8 @@ change this file: the rest of Genie only sees plain dicts.
 
 Our message format:
   {"role": "user", "text": "..."}
-  {"role": "model", "text": "...", "tool_calls": [{"name": ..., "args": {...}}], "raw": <Gemini data>}
+  {"role": "model", "text": "...", "tool_calls": [{"name": ..., "args": {...}}], "raw": <Gemini data>,
+   "usage": {"input_tokens": ..., "output_tokens": ...}}
   {"role": "tool", "name": "...", "result": {...}}
 """
 import asyncio
@@ -81,7 +82,16 @@ async def ask(system: str, messages: list[dict], tools) -> dict:
     content = response.candidates[0].content if response.candidates else None
     parts = (content.parts or []) if content else []  # Gemini can send a reply with no parts
     text = "".join(p.text for p in parts if p.text and not p.thought)
-    return {"role": "model", "text": text, "tool_calls": calls, "raw": content if parts else None}
+    return {"role": "model", "text": text, "tool_calls": calls, "raw": content if parts else None,
+            "usage": _usage(response.usage_metadata)}
+
+
+def _usage(meta) -> dict:
+    """Tokens this call used. Gemini bills its thinking tokens as output, so they count there."""
+    if meta is None:
+        return {"input_tokens": 0, "output_tokens": 0}
+    return {"input_tokens": meta.prompt_token_count or 0,
+            "output_tokens": (meta.candidates_token_count or 0) + (meta.thoughts_token_count or 0)}
 
 
 async def _generate(contents, config):
