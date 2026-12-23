@@ -192,6 +192,7 @@ def summarise(record: dict, dishes: dict) -> dict:
             "seconds": sum(t["seconds"] for t in record["turns"]),
             "input_tokens": sum(t["usage"]["input_tokens"] for t in record["turns"]),
             "output_tokens": sum(t["usage"]["output_tokens"] for t in record["turns"]),
+            "model_calls": sum(t["usage"]["model_calls"] for t in record["turns"]),
             "errored": record["error"] is not None, "retried": record.get("retried", False)}
 
 
@@ -205,12 +206,12 @@ def cost(rows: list, price_in, price_out) -> float | None:
 
 
 def table(rows: list) -> str:
-    out = ["| # | Result | Retried | Turns | Tool calls (model+code) | Seconds | Tokens in/out | Reason |",
-           "|---|---|---|---|---|---|---|---|"]
+    out = ["| # | Result | Retried | Turns | Tool calls (model+code) | Seconds | Model calls | Tokens in/out | Reason |",
+           "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         result = "ERROR" if r["errored"] else "pass" if r["success"] else "FAIL"
         out.append(f"| {r['id']} | {result} | {'yes' if r['retried'] else 'no'} | {r['turns']} | {r['model_tools']}+{r['code_tools']} | "
-                   f"{r['seconds']:.1f} | {r['input_tokens']}/{r['output_tokens']} | "
+                   f"{r['seconds']:.1f} | {r['model_calls']} | {r['input_tokens']}/{r['output_tokens']} | "
                    f"{r['reason'].replace('|', '/')} |")
     return "\n".join(out)
 
@@ -232,7 +233,8 @@ def totals(rows: list, args) -> str:
         f"(model {sum(r['model_tools'] for r in rows) / n:.1f}, code {sum(r['code_tools'] for r in rows) / n:.1f})",
         f"- Average latency per intent: {sum(r['seconds'] for r in rows) / n:.1f} s "
         f"(per turn {sum(r['seconds'] for r in rows) / max(1, sum(r['turns'] for r in rows)):.1f} s)",
-        f"- Tokens: {sum(r['input_tokens'] for r in rows)} in, {sum(r['output_tokens'] for r in rows)} out",
+        f"- Tokens: {sum(r['input_tokens'] for r in rows)} in, {sum(r['output_tokens'] for r in rows)} out, "
+        f"over {sum(r['model_calls'] for r in rows)} model calls",
         f"- Cost: {money_text}"])
 
 

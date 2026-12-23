@@ -413,7 +413,8 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
                 refused_add = (call["args"].get("dish_id"), result["error"])
             if ok and "lines" in result:  # a cart view or a preview: remember what is in the cart
                 convo.cart_names = {line["name"] for line in result["lines"]}
-            convo.messages.append({"role": "tool", "name": call["name"], "result": _for_model(result)})
+            convo.messages.append({"role": "tool", "name": call["name"],
+                                   "result": _for_model(call["name"], result)})
         if city_closed:  # every call above got its result; code writes the reply, not the model
             text = _city_closed_reply(city_closed)
             convo.messages.append({"role": "model", "text": text})
@@ -434,10 +435,30 @@ def _city_closed_reply(closed: dict) -> str:
             "Ask me again then and I will find you something.")
 
 
-def _for_model(result: dict) -> dict:
+def _for_model(tool: str, result: dict) -> dict:
     """What the model may see of a tool result: everything except the confirmation id,
-    which only our code needs."""
-    return {k: v for k, v in result.items() if k != "confirmation_id"}
+    which only our code needs. A search result is also shortened, to cut tokens; our code
+    keeps the full result (convo.found). get_menu is not shortened: it lists every dish,
+    safe or not, so each dish needs its own veg_type and jain_friendly."""
+    shown = {k: v for k, v in result.items() if k != "confirmation_id"}
+    if tool == "search_restaurants" and shown.get("restaurants"):
+        shown = _short_search(shown)
+    return shown
+
+
+# A search only returns dishes the user's diet allows. So for a veg user every dish is "veg",
+# and for a jain user every dish is also jain_friendly. A field the same on every dish is said
+# once, in "every_dish", instead of on each dish. Mixed results keep it on each dish.
+SAME_FOR_ALL = ("veg_type", "jain_friendly")
+
+
+def _short_search(result: dict) -> dict:
+    dishes = [d for r in result["restaurants"] for d in r["dishes"]]
+    same = {k: dishes[0][k] for k in SAME_FOR_ALL if dishes and all(d[k] == dishes[0][k] for d in dishes)}
+    drop = set(same) | {"prep_minutes"}  # eta_minutes already includes the prep time
+    restaurants = [r | {"dishes": [{k: v for k, v in d.items() if k not in drop} for d in r["dishes"]]}
+                   for r in result["restaurants"]]
+    return result | {"restaurants": restaurants} | ({"every_dish": same} if same else {})
 
 
 def _remember_found(convo: Conversation, result: dict, args: dict):
