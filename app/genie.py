@@ -222,14 +222,24 @@ def remove_unshown_dishes(text: str, convo: "Conversation", options: list | None
     return drop_sentences(text, offers_other)
 
 
+# How each safety receipt check is named in Genie's text and on the page.
+CHECK_NAMES = {"delivery_area": "Delivery area", "restaurant_open": "Open now", "allergens": "Allergens",
+               "diet": "Diet", "limit": "Limit", "eta": "Delivery time", "second_yes": "Confirmation",
+               "cross_contamination": "Kitchen"}
+
+
+def receipt_line(item: dict) -> str:
+    return f"[{item['status']}] {CHECK_NAMES.get(item['check'], item['check'])}: {item['why']}"
+
+
 def format_preview(p: dict) -> str:
     """Built by code from the preview_order result, so the model cannot misstate it."""
     lines = [f"Order preview: {p['restaurant_name']}"]
     lines += [f"  {l['quantity']} x {l['name']}  Rs {l['line_total']}" for l in p["lines"]]
     lines.append(f"  Total: Rs {p['total']}   Delivery: about {p['eta_minutes']} minutes")
-    lines += [f"  [ok] {c}" for c in p["checks"]]
+    lines.append("  Safety checks:")
+    lines += [f"    {receipt_line(item)}" for item in p["safety_checks"]]
     lines += [f"  [!] {w}" for w in p["warnings"]]
-    lines.append(f"  Note: {p['notice']}")
     lines.append("Reply yes to place this order, or tell me what to change.")
     return "\n".join(lines)
 
@@ -340,6 +350,17 @@ async def _refused_add_reply(client, dish: dict | None, error: dict, trace: list
     return f"I could not add {name}: {remove_dish_ids(error.get('message') or 'it was refused.')}"
 
 
+def _refused_preview_reply(error: dict) -> str:
+    """Code, not the model, explains a refused preview, from the receipt's failing checks."""
+    failed = [item for item in error.get("safety_checks", []) if item["status"] == "fail"]
+    if not failed:  # refused before the receipt, e.g. an empty cart
+        return f"I could not prepare the order preview: {remove_dish_ids(error.get('message') or 'it was refused.')}"
+    lines = ["I could not prepare the order preview. These safety checks failed:"]
+    lines += [f"- {receipt_line(item)}" for item in failed]
+    lines.append("Tell me what to change.")
+    return "\n".join(lines)
+
+
 async def _other_restaurant_reply(client, dish: dict | None, trace: list) -> str:
     """The cart holds another restaurant's dishes. We keep the cart and say how to swap."""
     ok, cart = await call_tool(client, "view_cart", {})
@@ -361,6 +382,7 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
     allowed = {t.name for t in tools}
     preview = options = None  # made in this turn; shown only if the turn finishes
     refused_add = None  # (dish id, error) of an add_to_cart the model made that was refused
+    refused_preview = None  # the error of a preview_order the model made that was refused
     city_closed = None  # set when a search found nothing because the whole city is closed
     for _ in range(MAX_STEPS):
         try:
@@ -411,6 +433,8 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
                 preview = None  # the cart changed, so that preview is void
             elif not ok and call["name"] == "add_to_cart" and result["error"].get("code") != "ALREADY_ADDED":
                 refused_add = (call["args"].get("dish_id"), result["error"])
+            elif not ok and call["name"] == "preview_order":
+                refused_preview = result["error"]
             if ok and "lines" in result:  # a cart view or a preview: remember what is in the cart
                 convo.cart_names = {line["name"] for line in result["lines"]}
             convo.messages.append({"role": "tool", "name": call["name"],
@@ -422,6 +446,10 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
         if refused_add:  # every call above got its result; now code writes the reply
             dish = convo.found.get(refused_add[0])  # None if it never came from a search
             text = await _refused_add_reply(client, dish, refused_add[1], trace)
+            convo.messages.append({"role": "model", "text": text})
+            return _finish(convo, text, None, None, trace)
+        if refused_preview:  # the same: code explains it from the failing safety checks
+            text = _refused_preview_reply(refused_preview)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
     return _failed(convo, start, "Sorry, that took too many steps. Could you say it more simply?", trace)
@@ -531,6 +559,7 @@ def _answer(convo: Conversation, reply: str, preview: dict | None, options: list
     return {"reply": reply,
             "options": format_options(options) if options else None,
             "preview": format_preview(preview) if preview else None,
+            "safety_checks": preview["safety_checks"] if preview else None,  # the page's checklist
             "awaiting_yes": convo.pending is not None,
             "preview_number": convo.preview_number if convo.pending else None,
             "order_id": None,  # set only by the reply that placed an order

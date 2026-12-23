@@ -304,6 +304,15 @@ p { margin: 0 0 0.75rem; }
 
 .bubble .error { color: var(--tomato-dark); font-weight: 600; }
 
+/* The safety receipt on the preview card: one compact row per check. */
+.safety-checks { list-style: none; margin: 0.5rem 0 0; padding: 0.4rem 0 0; border-top: 1px dashed currentColor;
+  white-space: normal; font-weight: 500; font-size: 0.85rem; line-height: 1.35; }
+.safety-checks li { display: flex; gap: 0.45rem; align-items: baseline; padding: 0.1rem 0; }
+.safety-checks .check-mark { flex: none; width: 1.1rem; text-align: center; font-weight: 800; }
+.safety-checks .check-pass .check-mark { color: #1f7a3a; }
+.safety-checks .check-fail { color: var(--tomato-dark); font-weight: 700; }
+.safety-checks .check-info .check-mark { color: var(--muted, #666); font-style: italic; }
+
 /* ---------- live order card ---------- */
 
 .order-card {

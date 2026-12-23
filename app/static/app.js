@@ -487,20 +487,57 @@ function addToolCall(turn, call) {
 
 // The reply, options and preview are all plain text; options and the preview are written by
 // our code on the server, line by line, so they keep their line breaks.
+// The preview card shows the safety receipt as a checklist (below), so its text lines are left out.
 function showReply(turn, answer) {
   turn.text.className = "";
   turn.text.textContent = answer.reply;
   for (const [field, className] of [["options", "options"], ["preview", "preview"]]) {
     if (answer[field]) {
-      const block = document.createElement("p");
+      const block = document.createElement(field === "preview" ? "div" : "p");
       block.className = className;
-      block.textContent = answer[field];
+      block.textContent = field === "preview" && answer.safety_checks
+        ? withoutReceiptLines(answer.preview) : answer[field];
       turn.bubble.append(block);
+      if (field === "preview" && answer.safety_checks) block.append(safetyChecklist(answer.safety_checks));
     }
   }
   if (answer.awaiting_yes && answer.preview_number) addConfirmButton(turn, answer.preview_number);
   finishTrace(turn);
   if (answer.order_id) trackOrder(answer.order_id);  // a live order card under this reply
+}
+
+// Names for the receipt's checks, the same as Genie's preview text uses.
+const CHECK_NAMES = { delivery_area: "Delivery area", restaurant_open: "Open now", allergens: "Allergens",
+  diet: "Diet", limit: "Limit", eta: "Delivery time", second_yes: "Confirmation",
+  cross_contamination: "Kitchen" };
+const CHECK_MARKS = { pass: "\u2713", fail: "\u2717", info: "i" };
+
+// Genie's preview text lists the receipt under "Safety checks:", one "[status] ..." line each.
+function withoutReceiptLines(text) {
+  return text.split("\n")
+    .filter((line) => line.trim() !== "Safety checks:" && !/^\s+\[(pass|fail|info)\] /.test(line))
+    .join("\n");
+}
+
+// One row per check: a mark (pass, fail or info) and the reason, as plain text.
+function safetyChecklist(checks) {
+  const list = document.createElement("ul");
+  list.className = "safety-checks";
+  list.setAttribute("aria-label", "Safety checks");
+  for (const item of checks) {
+    const row = document.createElement("li");
+    row.className = `check-${item.status}`;
+    const mark = document.createElement("span");
+    mark.className = "check-mark";
+    mark.textContent = CHECK_MARKS[item.status] || "?";
+    mark.title = item.status;
+    mark.setAttribute("aria-label", item.status);
+    const reason = document.createElement("span");
+    reason.textContent = `${CHECK_NAMES[item.check] || item.check}: ${item.why}`;
+    row.append(mark, reason);
+    list.append(row);
+  }
+  return list;
 }
 
 function addConfirmButton(turn, previewNumber) {

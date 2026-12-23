@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 IST = timezone(timedelta(hours=5, minutes=30))
 ALLERGENS = {"dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"}
 SYNONYMS = {
-    "peanuts": ["peanut"], "groundnut": ["peanut"], "groundnuts": ["peanut"],
+    "peanuts": ["peanut"], "groundnut": ["peanut"], "groundnuts": ["peanut"], "arachis": ["peanut"],
     "milk": ["dairy"], "lactose": ["dairy"], "wheat": ["gluten"], "soya": ["soy"],
     "eggs": ["egg"], "prawn": ["shellfish"], "crab": ["shellfish"], "seafood": ["shellfish"],
     "tree nut": ["tree_nut"], "tree nuts": ["tree_nut"], "tree_nuts": ["tree_nut"],
@@ -23,17 +23,24 @@ class Refused(Exception):
         self.details = details  # numbers a caller may need, e.g. the total and limit for OVER_LIMIT
 
 
+def canonical(name: str) -> list[str]:
+    """The standard allergen names for one spelling: "Groundnut" -> ["peanut"]. Used for both
+    what users say and what dishes list, so the two always compare in the same words."""
+    key = name.strip().lower()
+    return SYNONYMS.get(key, [key])
+
+
 def normalise_allergens(names) -> list[str]:
+    """A user's allergies in standard names."""
     result = set()
     for name in names or []:
-        key = name.strip().lower()
-        if key in ALLERGENS:
-            result.add(key)
-        elif key in SYNONYMS:
-            result.update(SYNONYMS[key])
-        elif key:
+        if not name.strip():
+            continue
+        found = canonical(name)
+        if not set(found) <= ALLERGENS:
             # Fail closed: silently ignoring an allergy would be dangerous.
             raise Refused("UNKNOWN_ALLERGEN", f"Cannot screen for '{name}'. Known: {sorted(ALLERGENS)}")
+        result.update(found)
     return sorted(result)
 
 
@@ -54,11 +61,18 @@ def diet_allows(diet: str, veg_type: str, jain_friendly: bool) -> bool:
     return veg_type == "veg"
 
 
+def allergen_hits(dish, allergens) -> list[str]:
+    """Which of these allergens the dish contains. An egg dish contains egg even if its
+    allergen list does not say so."""
+    found = {standard for name in dish.allergens for standard in canonical(name)}
+    found |= {"egg"} if dish.veg_type == "egg" else set()
+    return sorted(found & set(allergens))
+
+
 def dish_problems(dish, diet: str, allergens) -> list[str]:
     """Why this user must not be served this dish. Empty list means it is fine."""
     problems = []
-    found = set(dish.allergens) | ({"egg"} if dish.veg_type == "egg" else set())
-    if hit := sorted(found & set(allergens)):
+    if hit := allergen_hits(dish, allergens):
         problems.append(f"contains {', '.join(hit)}")
     if not diet_allows(diet, dish.veg_type, dish.jain_friendly):
         problems.append(f"not allowed on a {diet} diet")
@@ -79,6 +93,11 @@ def is_open(restaurant, now: datetime | None = None) -> bool:
     if start <= end:
         return start <= time < end
     return time >= start or time < end
+
+
+def closing_time(restaurant) -> str:
+    """HH:MM in IST, from opening hours like "10:00-23:00"."""
+    return restaurant.open_hours.split("-")[1]
 
 
 def distance_km(lat1, lng1, lat2, lng2) -> float:

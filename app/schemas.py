@@ -1,4 +1,6 @@
 """Typed outputs for the MCP tools."""
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -70,13 +72,20 @@ class CartView(BaseModel):
     warnings: list[str]
 
 
+class SafetyCheck(BaseModel):
+    """One line of the safety receipt. "fail" refuses the order; "info" never does."""
+    check: str  # delivery_area, restaurant_open, allergens, diet, limit, eta, second_yes,
+    # cross_contamination
+    status: Literal["pass", "fail", "info"]
+    why: str
+
+
 class Preview(CartView):
     confirmation_id: str
     expires_in_seconds: int
     eta_minutes: int
-    checks: list[str]
+    safety_checks: list[SafetyCheck]
     needs_second_confirmation: bool
-    notice: str
 
 
 class PlaceResult(BaseModel):

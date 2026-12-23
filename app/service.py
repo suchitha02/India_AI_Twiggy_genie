@@ -13,6 +13,7 @@ from .db import Audit, Cart, Confirmation, Dish, Order, Restaurant, User, sessio
 from .rules import Refused
 
 HIGH_VALUE = 2000
+HIGH_VALUE_WARNING = f"Orders above Rs {HIGH_VALUE} need a second confirmation"  # on the cart panel
 CONFIRM_SECONDS = 600
 MAX_QUANTITY = 50
 STAGES = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
@@ -83,7 +84,7 @@ def _view(s, cart: Cart, user: User) -> dict:
     if total > user.budget:
         warnings.append(f"Rs {total} is above your usual budget of Rs {user.budget}")
     if total > HIGH_VALUE:
-        warnings.append(f"Orders above Rs {HIGH_VALUE} need a second confirmation")
+        warnings.append(HIGH_VALUE_WARNING)
     return {"restaurant_id": restaurant.id if restaurant else None,
             "restaurant_name": restaurant.name if restaurant else None,
             "lines": lines, "total": total, "max_total": cart.max_total,
@@ -281,27 +282,74 @@ def remove_chat_allergen(user_id: int, name: str) -> dict:
 
 # ---------- ordering ----------
 
-def _validate(s, user: User, cart: Cart) -> tuple[dict, int, list[str]]:
-    """Run every rule against the whole cart. Used by both preview and place."""
+# The refusal each receipt check gives when it fails. Checks marked "info" never refuse.
+REFUSAL_CODES = {"delivery_area": "OUT_OF_AREA", "restaurant_open": "RESTAURANT_CLOSED",
+                 "allergens": "UNSAFE_DISH", "diet": "UNSAFE_DISH", "limit": "OVER_LIMIT"}
+
+
+def _check(name: str, passed: bool, why: str) -> dict:
+    return {"check": name, "status": "pass" if passed else "fail", "why": why}
+
+
+def _info(name: str, why: str) -> dict:
+    return {"check": name, "status": "info", "why": why}
+
+
+def _safety_checks(s, user: User, cart: Cart) -> tuple[list[dict], dict, int]:
+    """The safety receipt: every rule for the whole cart, one item each, with the reason.
+    _validate enforces exactly this list, for both preview and place, so the receipt a
+    preview shows can never disagree with what place_order allows."""
+    restaurant = s.get(Restaurant, cart.restaurant_id)
+    dishes = [s.get(Dish, dish_id) for dish_id in cart.items]
+    view = _view(s, cart, user)
+    eta = _eta(user, restaurant, max(d.prep_minutes for d in dishes))
+    profile, said = set(_excluded(user)), set(rules.normalise_allergens(cart.extra_allergens))
+    count = f"{len(dishes)} dish{'es' if len(dishes) > 1 else ''}"
+
+    def source(allergen):
+        return "profile" if allergen in profile else "said in chat"
+
+    hits = [(d, rules.allergen_hits(d, profile | said)) for d in dishes]
+    hits = [f"{d.name} contains {', '.join(f'{a} ({source(a)})' for a in found)}" for d, found in hits if found]
+    named = [f"{a} ({source(a)})" for a in sorted(profile | said)]
+    off_diet = [d.name for d in dishes if not rules.diet_allows(user.diet, d.veg_type, d.jain_friendly)]
+    total, limit = view["total"], cart.max_total
+    return [
+        _check("delivery_area", restaurant.city == user.city,
+               f"{restaurant.name} is in {restaurant.city}" + ("" if restaurant.city == user.city
+                                                              else f", not {user.city}")),
+        _check("restaurant_open", rules.is_open(restaurant),
+               f"{restaurant.name} is open now, closes {rules.closing_time(restaurant)} IST"
+               if rules.is_open(restaurant) else
+               f"{restaurant.name} is closed now (hours {restaurant.open_hours} IST)"),
+        _check("allergens", not hits,
+               "; ".join(hits) if hits else
+               f"Checked {', '.join(named)} against {count}: none found" if named else
+               "No allergies registered"),
+        _check("diet", not off_diet,
+               f"{', '.join(off_diet)} not allowed on a {user.diet} diet" if off_diet else
+               f"All {count} allowed on a {user.diet} diet"),
+        _check("limit", limit is None or total <= limit,
+               f"No limit set for this order (usual budget Rs {user.budget})" if limit is None else
+               f"Rs {total} is within your limit of Rs {limit}" if total <= limit else
+               f"Rs {total} is above your limit of Rs {limit}"),
+        _info("eta", f"About {eta} minutes to {user.address}"),
+        _info("second_yes", f"Rs {total} is above Rs {HIGH_VALUE}: a second yes will be needed"
+              if total > HIGH_VALUE else f"Rs {total}: one yes is enough"),
+        _info("cross_contamination", "Kitchen cross-contamination can't be verified from ingredient data."),
+    ], view, eta
+
+
+def _validate(s, user: User, cart: Cart) -> tuple[dict, int, list[dict]]:
+    """Run the safety receipt and refuse at its first failing check. Used by both preview
+    and place. The refusal carries the whole receipt, so any client can show why."""
     if not cart.items:
         raise Refused("EMPTY_CART", "The cart is empty")
-    restaurant = s.get(Restaurant, cart.restaurant_id)
-    _check_restaurant(user, restaurant)
-    excluded = _excluded(user, cart.extra_allergens)
-    dishes = [s.get(Dish, dish_id) for dish_id in cart.items]
-    for dish in dishes:
-        _check_dish(dish, user, excluded)
-    view = _checked_view(s, cart, user)
-    eta = _eta(user, restaurant, max(d.prep_minutes for d in dishes))
-    checks = [
-        f"Diet: every item is allowed on a {user.diet} diet",
-        f"Allergens: none of [{', '.join(excluded)}] listed for any item" if excluded
-        else "Allergens: none registered",
-        f"Limit: Rs {view['total']} is within Rs {cart.max_total}" if cart.max_total is not None
-        else f"Budget: Rs {view['total']} (usual budget Rs {user.budget})",
-        f"Restaurant: {restaurant.name} is open",
-        f"Delivery: about {eta} minutes to {user.address}",
-    ]
+    checks, view, eta = _safety_checks(s, user, cart)
+    for item in checks:
+        if item["status"] == "fail":
+            extra = {"total": view["total"], "limit": cart.max_total} if item["check"] == "limit" else {}
+            raise Refused(REFUSAL_CODES[item["check"]], item["why"], safety_checks=checks, **extra)
     return view, eta, checks
 
 
@@ -321,9 +369,10 @@ def preview_order(user_id: int, exclude_allergens=None, max_total=None) -> dict:
         view, eta, checks = _validate(s, user, cart)
         return view | {
             "confirmation_id": _new_confirmation(s, user_id, cart, view["total"], False),
-            "expires_in_seconds": CONFIRM_SECONDS, "eta_minutes": eta, "checks": checks,
+            "expires_in_seconds": CONFIRM_SECONDS, "eta_minutes": eta, "safety_checks": checks,
             "needs_second_confirmation": view["total"] > HIGH_VALUE,
-            "notice": "Screened against listed menu data only; cross-contamination is not covered.",
+            # The receipt's second_yes item says this already, so the preview does not repeat it.
+            "warnings": [w for w in view["warnings"] if w != HIGH_VALUE_WARNING],
         }
 
 
