@@ -55,7 +55,7 @@ def test_logout_needs_a_token(base_url):
 
 def test_api_and_health_still_work(base_url):
     headers = {"Authorization": f"Bearer {new_token()}"}
-    assert httpx.get(f"{base_url}/health").json() == {"ok": True}
+    assert httpx.get(f"{base_url}/health").json() == {"ok": True, "database": "ok"}
     assert httpx.get(f"{base_url}/api/cart", headers=headers).status_code == 200
     assert httpx.get(f"{base_url}/api/profile", headers=headers).json()["city"] == "Pune"
 

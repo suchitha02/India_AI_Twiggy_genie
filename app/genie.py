@@ -18,7 +18,16 @@ from mcp.client.streamable_http import streamable_http_client
 
 from . import llm
 
-MCP_URL = os.getenv("GENIE_MCP_URL", "http://127.0.0.1:8000") + "/mcp"
+
+def mcp_url(env) -> str:
+    """Genie calls this same server's /mcp over the loopback address, never the public one:
+    GENIE_MCP_URL if set, else http://127.0.0.1:$PORT (PORT is set by the host; 8000 locally)."""
+    base = env.get("GENIE_MCP_URL") or f"http://127.0.0.1:{env.get('PORT', '8000')}"
+    base = base.rstrip("/")
+    return base if base.endswith("/mcp") else base + "/mcp"
+
+
+MCP_URL = mcp_url(os.environ)
 MAX_STEPS = 8
 log = logging.getLogger("genie")
 HIDDEN_TOOLS = {"place_order"}  # only our code may call these

@@ -12,11 +12,11 @@ def seed():
     with session() as s:
         if s.query(Restaurant).first():
             return
-        for row in json.loads((DATA / "restaurants.json").read_text()):
+        for row in json.loads((DATA / "restaurants.json").read_text(encoding="utf-8")):
             columns = Restaurant.__table__.columns.keys()
             s.add(Restaurant(**{k: row[k] for k in columns}))
         s.flush()
-        for row in json.loads((DATA / "dishes.json").read_text()):
+        for row in json.loads((DATA / "dishes.json").read_text(encoding="utf-8")):
             s.add(Dish(**row))
 
 

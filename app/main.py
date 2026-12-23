@@ -1,6 +1,7 @@
 """Web app: REST commerce API plus the MCP endpoint at /mcp."""
 import asyncio
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -13,6 +14,8 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from . import auth, genie, rules, service
 from .db import Restaurant, session
@@ -153,7 +156,15 @@ class ConfirmPreview(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    """For the host's health check: the app is up and the database answers. A plain def, so
+    FastAPI runs it in a worker thread and a slow database does not block other requests."""
+    try:
+        with session() as s:
+            s.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        logging.getLogger("health").exception("Database check failed")  # details only in the log
+        return JSONResponse({"ok": False, "database": "unreachable"}, 503)
+    return {"ok": True, "database": "ok"}
 
 
 # ---------- the web page ----------

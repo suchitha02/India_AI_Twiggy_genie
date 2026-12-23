@@ -21,6 +21,32 @@ order goes PLACED > ACCEPTED > PREPARING > OUT_FOR_DELIVERY > DELIVERED in 4 min
 cancelled only in the first two. The ETA on the order card is the estimate quoted at checkout.
 The card notes "Demo simulation: each stage advances every minute".
 
+## Deploy
+
+Any host that runs a Python web service works (for example Render, Railway or Fly.io) with a
+Postgres database.
+
+- Python version: `.python-version` (3.14.7). Install: `pip install -r requirements.txt`
+  (exact versions, checked on a clean virtual environment).
+- Start command (also in `Procfile`), one worker:
+  `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`.
+  One worker because chats, the one-turn-at-a-time lock and the rate limit are kept in memory.
+- On first start the app creates the tables and loads `data/restaurants.json` and
+  `data/dishes.json` if the database is empty. Later starts leave the data alone.
+- Health check path: `/health`. It runs `SELECT 1` and returns 503 if the database does not answer.
+
+Environment variables (set them in the host's dashboard; never commit `.env`):
+
+| Variable | Needed | What it does |
+| --- | --- | --- |
+| `DATABASE_URL` | Yes in production | Postgres URL; `postgres://` and `postgresql://` both work. Unset: a local SQLite file `twiggy.db`, which a host may wipe on each deploy |
+| `GOOGLE_API_KEY` | Yes, for Genie | Gemini API key. Without it the API and MCP server work, Genie does not |
+| `GENIE_MODEL` | No | Gemini model name. Default `gemini-3.8-flash` |
+| `GENIE_MCP_URL` | No | Where Genie calls this server's MCP tools. Default `http://127.0.0.1:$PORT/mcp`, the server's own loopback address, so it does not depend on the public address. A trailing `/mcp` is optional |
+| `TRUST_PROXY` | Check your host | `1` only behind exactly one reverse proxy (the host's load balancer): the rate limit then uses the last `X-Forwarded-For` entry. `0` when clients connect directly |
+| `SIM_STEP_SECONDS` | No | Seconds per order stage in the delivery simulator. Default `60` (delivered after 4 minutes) |
+| `PORT` | Set by the host | The port to listen on; also used for the default `GENIE_MCP_URL` |
+
 ## Get a test token
 
 ```bash
@@ -115,3 +141,4 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 22 Dec | Claude | The order reply said "placed" twice ("... placed. Total Rs 286. Order placed. About 52 minutes."). place_order now also returns eta_minutes, and Genie's code writes "Order X placed. Total Rs Y. About Z minutes." 1 test, failing first | _fill in_ |
 | 22 Dec | Claude | Step 5 live tracking: stream endpoint (status still worked out from the clock, read again each second, sent when it changes; 404 for another user's order); answers carry order_id; order card in the chat with Cancel only while PLACED or ACCEPTED; resumes active orders after login or refresh. TOO_LATE now says "Too late to cancel: the order is already preparing." 9 tests, 8 failing first (cancel while ACCEPTED already worked); checked in headless Edge at 1280 and 390 px with a scripted fake model and 3-second stages, not yet with real Gemini | _fill in_ |
 | 22 Dec | Claude | With no active order, the page shows the most recent order as a final card (status and total, no stream). Order card notes "Demo simulation: each stage advances every minute"; ETA labelled as quoted at checkout. Documented SIM_STEP_SECONDS in README and .env.example, and corrected the README line that said .env is not loaded. 3 tests; checked in headless Edge with a scripted fake model | _fill in_ |
+| 23 Dec | Claude | Deploy prep: Procfile (one uvicorn worker on $PORT), .python-version 3.14.7, exact versions in requirements.txt (httpx moved in for scripts/chat.py), Genie's MCP address defaults to http://127.0.0.1:$PORT/mcp, /health runs SELECT 1 (503 if the database is down), README Deploy section with every env var. 12 tests, 11 failing first (seeding an empty database already worked). Installed requirements.txt in a clean virtual environment, ran all tests there and started the app with the Procfile command. Not tested against a real Postgres server (none available on this machine) | _fill in_ |

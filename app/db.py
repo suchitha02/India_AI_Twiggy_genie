@@ -5,10 +5,16 @@ from contextlib import contextmanager
 from sqlalchemy import JSON, ForeignKey, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
-url = os.getenv("DATABASE_URL", "sqlite:///twiggy.db")
-if url.startswith("postgres"):
-    url = "postgresql+psycopg://" + url.split("://", 1)[1]
-engine = create_engine(url, pool_pre_ping=True)
+
+def database_url(url: str) -> str:
+    """Hosts give Postgres as postgres:// or postgresql://; SQLAlchemy needs the driver named."""
+    if url.startswith(("postgres://", "postgresql://")):
+        return "postgresql+psycopg://" + url.split("://", 1)[1]
+    return url
+
+
+# The one setting for the database. Unset: a local SQLite file (fine for trying it out).
+engine = create_engine(database_url(os.getenv("DATABASE_URL", "sqlite:///twiggy.db")), pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
 
 

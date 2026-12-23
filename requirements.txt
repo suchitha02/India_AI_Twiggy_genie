@@ -1,10 +1,13 @@
+# Exact versions, as tested with Python 3.14.7 (see .python-version)
+fastapi==0.168.3
+uvicorn==0.58.0
+starlette==1.11.2      # used through fastapi; pinned because the page and SSE depend on it
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.10  # the Postgres driver
+argon2-cffi==25.1.0
 mcp==2.4.0
-fastapi
-uvicorn
-sqlalchemy>=2
-psycopg[binary]
-argon2-cffi
-google-genai
-httpx2      # imported by app/genie.py and app/llm.py
-pydantic    # imported by app/main.py and app/schemas.py
-python-dotenv
+google-genai==3.12.0
+httpx2==2.18.1         # imported by app/genie.py and app/llm.py
+httpx==0.29.0          # imported by scripts/chat.py
+pydantic==2.14.4       # imported by app/main.py and app/schemas.py
+python-dotenv==1.2.4
