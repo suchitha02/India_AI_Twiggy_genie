@@ -1,17 +1,58 @@
 """Guardrails. Plain functions with no database or LLM, so they are easy to test and explain."""
 import math
+import re
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
 ALLERGENS = {"dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"}
+# Other words for the allergens above, for what users say and what dishes list. A food made of
+# an allergen counts as that allergen (butter is dairy). Anything else is refused (fail closed).
 SYNONYMS = {
     "peanuts": ["peanut"], "groundnut": ["peanut"], "groundnuts": ["peanut"], "arachis": ["peanut"],
-    "milk": ["dairy"], "lactose": ["dairy"], "wheat": ["gluten"], "soya": ["soy"],
-    "eggs": ["egg"], "prawn": ["shellfish"], "crab": ["shellfish"], "seafood": ["shellfish"],
+    "peanut butter": ["peanut"],
+    "milk": ["dairy"], "lactose": ["dairy"], "butter": ["dairy"], "cheese": ["dairy"],
+    "ghee": ["dairy"], "curd": ["dairy"], "dahi": ["dairy"], "paneer": ["dairy"], "cream": ["dairy"],
+    "yogurt": ["dairy"], "yoghurt": ["dairy"], "khoa": ["dairy"], "khoya": ["dairy"],
+    "malai": ["dairy"], "milk products": ["dairy"],
+    "wheat": ["gluten"], "maida": ["gluten"], "atta": ["gluten"], "semolina": ["gluten"],
+    "rava": ["gluten"], "sooji": ["gluten"], "suji": ["gluten"],
+    "soya": ["soy"], "soybean": ["soy"], "soybeans": ["soy"], "soy sauce": ["soy"], "tofu": ["soy"],
+    "eggs": ["egg"], "egg white": ["egg"], "egg yolk": ["egg"], "mayonnaise": ["egg"], "mayo": ["egg"],
+    "prawn": ["shellfish"], "prawns": ["shellfish"], "shrimp": ["shellfish"], "shrimps": ["shellfish"],
+    "crab": ["shellfish"], "crabs": ["shellfish"], "lobster": ["shellfish"], "lobsters": ["shellfish"],
+    "seafood": ["shellfish"],
     "tree nut": ["tree_nut"], "tree nuts": ["tree_nut"], "tree_nuts": ["tree_nut"],
-    "nut": ["peanut", "tree_nut"], "nuts": ["peanut", "tree_nut"],
+    "almond": ["tree_nut"], "almonds": ["tree_nut"], "badam": ["tree_nut"], "cashew": ["tree_nut"],
+    "cashews": ["tree_nut"], "kaju": ["tree_nut"], "walnut": ["tree_nut"], "walnuts": ["tree_nut"],
+    "pistachio": ["tree_nut"], "pistachios": ["tree_nut"], "hazelnut": ["tree_nut"],
+    "hazelnuts": ["tree_nut"],
+    "nut": ["peanut", "tree_nut"], "nuts": ["peanut", "tree_nut"],  # the safer reading: both
 }
 DIETS = {"veg", "jain", "eggetarian", "nonveg"}
+# Spice words typed as search text. Names never contain them (checked in data/), and a search
+# matches names, so they become a spice filter instead. Mild phrases are checked first:
+# "not spicy" contains "spicy".
+MILD_WORDS = re.compile(r"\b(?:not spicy|non-spicy|non spicy|mild)\b")
+HOT_WORDS = re.compile(r"\b(?:very spicy|extra spicy|spicy|hot|fiery)\b")
+HOT_MIN_SPICE, MILD_MAX_SPICE = 3, 2
+
+
+def spice_from_query(query: str) -> tuple[str, int | None, int | None]:
+    """("spicy paneer") -> ("paneer", 3, None); ("mild") -> ("", None, 2); other text unchanged."""
+    text = query.lower()
+    text, mild = MILD_WORDS.subn(" ", text)
+    text, hot = HOT_WORDS.subn(" ", text)
+    if not mild and not hot:
+        return query, None, None
+    rest = " ".join(text.split())
+    if mild:
+        return rest, None, MILD_MAX_SPICE
+    return rest, HOT_MIN_SPICE, None
+
+
+# Words a model may wrongly put in a search's cuisine. A diet is not a cuisine: the user's
+# profile diet already filters every search.
+DIET_WORDS = {"jain", "veg", "vegetarian", "non-veg", "nonveg", "non veg", "eggetarian"}
 
 
 class Refused(Exception):

@@ -52,7 +52,27 @@ CLEAR_ASK = re.compile(r"\b(clear|empty|remove|delete)\s+(out\s+)?((the|my|this)
 # ("don't ever clear"). It must end right where the ask starts, so in
 # "don't add more, clear my cart" the "don't" is about something else.
 NEGATION = re.compile(r"\b(don['’]?t|do\s+not|never)\s+(\w+\s+)?$", re.IGNORECASE)
+# A message that only changes a quantity and names nothing: "make it two", "double it", "one more".
+# "make it spicy" and "chicken biryani for two" name something, so they do not count.
+NUMBER = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+|double)"
+QUANTITY_ONLY = re.compile(
+    rf"(?:please )?(?:make (?:it|that|them|this) (?P<n>{NUMBER})(?: of them)?|double (?:it|that|them|this)"
+    r"|(?P<more>(?:one|1) more|another one|add another(?: one)?))(?: please)?")
+# A price limit in the user's words: "under 150", "below Rs 300", "₹300", "150 rupees or less".
+# A number counts only next to a limit word or a currency; times and counts ("30 minutes",
+# "10 biryanis", "for 2") do not.
+PRICE = re.compile(
+    r"(?P<word>\b(?:under|below|less than|within|up to|upto|max|maximum|at most|no more than"
+    r"|not more than|budget of|budget is|budget)\s+)?"
+    r"(?P<cur>(?:\brs\.?|\binr|₹)\s*)?"
+    r"(?P<n>\d[\d,]*)"
+    r"(?P<after>\s*(?:rupees|rs\b|inr\b))?"
+    r"(?P<less>\s+or\s+(?:less|below|under))?"
+    r"(?P<unit>\s*(?:minutes?|mins?|hours?|hrs?|km|people|persons|plates?)\b)?", re.IGNORECASE)
+LIMIT_TOOLS = {"add_to_cart", "preview_order"}  # code gives these the limit the user stated
 PREVIEW_REPLY = "Here is your order preview."
+REVIEW_REPLY = "Here is your updated order preview."
+STALE_REPLY = "Your cart changed after that preview, so nothing was ordered."
 
 SYSTEM = """You are Genie, a food ordering assistant for Twiggy in India. Prices are in rupees.
 Use the tools to search, read menus, fill the cart and call preview_order.
@@ -64,12 +84,26 @@ Use the tools to search, read menus, fill the cart and call preview_order.
   Never write dish or restaurant ids.
 - Add to the cart only when the user picks a dish or clearly asks for a specific one.
   Then call preview_order.
-- If the user mentions an allergy, pass it as exclude_allergens. If they give a price limit
-  for the order, pass it as max_total.
-- Ask ONE short question only if a missing detail would change what gets ordered, such as
-  no idea at all what food they want ("something nice"). Never ask about what you already
-  know: diet, allergies, budget, city and address come from their profile, and the quantity
-  is 1 unless they say otherwise.
+- If the user mentions an allergy, pass it as exclude_allergens, using ONLY these names:
+  dairy, gluten, soy, peanut, tree_nut, egg, shellfish. Foods map to them: butter, cheese,
+  ghee, paneer or curd is dairy; maida or wheat is gluten; prawn is shellfish; cashew is tree_nut.
+  If they give a price limit for the order, pass it as max_total. Our code also keeps the
+  limit they said and applies it, so never raise it yourself: if nothing fits, say so and ask
+  them for a new number.
+- The query is only for dish or restaurant names. Spiciness is a filter, not a search word:
+  for "spicy" pass min_spice 3, for "mild" pass max_spice 2.
+- The cuisine field is only for cuisines, such as South Indian or Chinese. Diet (veg, jain,
+  eggetarian) comes from the user's profile and every search applies it: never put a diet in
+  cuisine or query.
+- If the request names no cuisine, dish type, taste or budget (for example "something nice"),
+  ask exactly ONE short question before searching, such as what kind of food they feel like.
+  Do not ask when the request names any of these, and do not ask for "what's good near me?"
+  requests: answer those from open restaurants. Never ask about what you already know: diet,
+  allergies, budget, city and address come from their profile, and the quantity is 1 unless
+  they say otherwise.
+- If two valid searches (a real cuisine or dish words, no diet words) find nothing that fits,
+  stop searching. Say nothing matched and offer one
+  other filter (a cuisine or a price) instead of guessing more search words.
 - Call clear_cart only when the user asks to clear or empty the cart.
 - You cannot place orders. The order preview appears below your message, and the user
   confirms by typing yes in this chat. Do not restate the preview; one short line is enough.
@@ -95,6 +129,7 @@ class Conversation:
     shown: set = field(default_factory=set)  # dish ids in any option list we have shown
     preview_number: int = 0  # counts previews shown; a Confirm button names the one it belongs to
     cart_names: set = field(default_factory=set)  # dish names in the cart, as a tool last showed it
+    stated_limit: int | None = None  # the latest price limit the user said in this chat
 
 
 # Keyed by (user_id, conversation_id): a user can only ever reach their own conversations.
@@ -168,6 +203,45 @@ def pick_number(text: str) -> int | None:
     """1, 2 or 3 if the WHOLE message picks an option ("the second one", "2", "option 2")."""
     match = PICK.fullmatch(_words(text))
     return ORDINALS.get(match.group(1)) if match else None
+
+
+def stated_limit(text: str) -> int | None:
+    """The price limit a message states, or None. With several, the last one counts."""
+    found = None
+    for match in PRICE.finditer(text):
+        marked = match.group("word") or match.group("cur") or match.group("after") or match.group("less")
+        if marked and not match.group("unit"):
+            found = int(match.group("n").replace(",", ""))
+    return found
+
+
+def _with_limit(convo: "Conversation", tool: str, args: dict) -> dict:
+    """add_to_cart and preview_order carry the limit the user stated in this chat, and a search
+    finds no dish above it. Code sets it, so the model can neither drop it nor raise it."""
+    limit = convo.stated_limit
+    if limit is None:
+        return args
+    if tool in LIMIT_TOOLS:
+        return args | {"max_total": limit}
+    if tool == "search_restaurants":
+        asked = args.get("max_price")  # the model may ask for a lower price, never a higher one
+        return args | {"max_price": limit if asked is None else min(asked, limit)}
+    return args
+
+
+def quantity_only(text: str) -> str | None:
+    """If the WHOLE message only changes a quantity ("make it two", "double it", "one more"),
+    the question to ask when the cart is empty. Otherwise None."""
+    match = QUANTITY_ONLY.fullmatch(_words(text))
+    if not match:
+        return None
+    if match.group("more"):
+        what = "One more"
+    elif match.group("n") and match.group("n") != "double":
+        what = match.group("n").capitalize()
+    else:
+        what = "Two"  # "double it"
+    return f"{what} of what? Tell me the dish or what you feel like."
 
 
 def asks_to_clear(text: str) -> bool:
@@ -255,6 +329,14 @@ def format_options(options: list) -> str:
     return "\n".join(lines)
 
 
+def option_details(options: list) -> list:
+    """The same options as format_options, as fields the page shows on each row. Taken from the
+    search results our code kept, never from the model's text."""
+    return [{"number": n, "name": d["name"], "restaurant_name": d["restaurant_name"], "price": d["price"],
+             "veg_type": d["veg_type"], "spice_level": d["spice_level"], "rating": d["rating"],
+             "eta_minutes": d["eta_minutes"]} for n, d in enumerate(options, 1)]
+
+
 @asynccontextmanager
 async def mcp_client(token: str):
     """Connect to our own /mcp as this user, the same way any outside assistant does."""
@@ -287,6 +369,8 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
     options_shown, convo.options = convo.options, None
     start = len(convo.messages)
     trace = Trace(on_tool)
+    if (limit := stated_limit(text)) is not None:
+        convo.stated_limit = limit  # the latest number said replaces the last, higher or lower
     try:
         async with mcp_client(token) as client:
             if preview_shown and is_yes(text):
@@ -296,12 +380,20 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
             picked = None  # the dish our code added for a pick in this turn
             if number and number <= len(options_shown):
                 dish = options_shown[number - 1]
-                ok, refusal = await _add_pick(client, dish, trace)
+                ok, refusal = await _add_pick(client, dish, trace, convo)
                 if not ok:  # code explains the refusal; the model is not asked
                     reply = await _refused_add_reply(client, dish, refusal, trace)
                     convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": reply}]
                     return _finish(convo, reply, None, None, trace)
                 text, picked = _pick_note(text, dish, number)
+            elif question := quantity_only(text):
+                # "make it two" with nothing named: if the cart is empty there is nothing to change,
+                # so code asks one question. The cart is read once (it may have changed elsewhere).
+                ok, cart = await call_tool(client, "view_cart", {})
+                trace.append({"tool": "view_cart", "args": {}, "ok": ok, "result": cart, "by": "code"})
+                if ok and not cart["lines"]:
+                    convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": question}]
+                    return _finish(convo, question, None, None, trace)
             return await _run_model(client, convo, text, trace, model, start, picked, may_clear)
     except Exception:  # anything unexpected, including errors raised inside the MCP client
         log.exception("Genie turn failed")
@@ -319,12 +411,35 @@ async def confirm(user_id: int, token: str, conversation_id: str, preview_number
     return await chat(user_id, token, conversation_id, "yes", on_tool=on_tool)
 
 
-async def _add_pick(client, dish: dict, trace: list) -> tuple[bool, dict]:
+async def review(user_id: int, token: str, conversation_id: str, on_tool=None) -> dict:
+    """The "Review updated order" button: our code previews the cart as it is now. The model is
+    not asked. The new preview gets its own Confirm button; older ones stay stale."""
+    convo = conversations.setdefault((user_id, conversation_id), Conversation())
+    convo.pending = convo.options = None
+    trace = Trace(on_tool)
+    async with mcp_client(token) as client:
+        preview, refused = await _code_preview(client, convo, trace)
+    reply = REVIEW_REPLY if preview else refused
+    convo.messages += [{"role": "user", "text": "Review updated order"}, {"role": "model", "text": reply}]
+    return _finish(convo, reply, preview, None, trace)
+
+
+async def _code_preview(client, convo: "Conversation", trace: list) -> tuple[dict | None, str | None]:
+    """Our code calls preview_order for the cart as it is now.
+    Returns (preview, None), or (None, a code-written reply saying why it was refused)."""
+    args = _with_limit(convo, "preview_order", {})
+    ok, result = await call_tool(client, "preview_order", args)
+    trace.append({"tool": "preview_order", "args": args, "ok": ok, "result": result, "by": "code"})
+    return (result, None) if ok else (None, _refused_preview_reply(result["error"]))
+
+
+async def _add_pick(client, dish: dict, trace: list, convo: "Conversation") -> tuple[bool, dict]:
     """The user picked an option. Our code adds exactly that dish.
     Returns (ok, refusal); refusal is {} when it was added."""
     args = {"dish_id": dish["id"], "quantity": 1}
     if dish["exclude_allergens"]:  # allergies the user gave for the search that found it
         args["exclude_allergens"] = dish["exclude_allergens"]
+    args = _with_limit(convo, "add_to_cart", args)
     ok, result = await call_tool(client, "add_to_cart", args)
     trace.append({"tool": "add_to_cart", "args": args, "ok": ok, "result": result, "by": "code"})
     return ok, ({} if ok else result["error"])
@@ -342,14 +457,15 @@ async def _refused_add_reply(client, dish: dict | None, error: dict, trace: list
     if error.get("code") == "OTHER_RESTAURANT":
         return await _other_restaurant_reply(client, dish, trace)
     if error.get("code") == "OVER_LIMIT":
-        too_much = f"would make it Rs {error['total']}, above your limit of Rs {error['limit']}."
+        limit = error.get("limit_text") or f"your limit of Rs {error['limit']}"
+        too_much = f"would make it Rs {error['total']}, above {limit}."
         ok, cart = await call_tool(client, "view_cart", {})
         trace.append({"tool": "view_cart", "args": {}, "ok": ok, "result": cart, "by": "code"})
         if ok and cart["lines"]:
             items = ", ".join(f"{line['quantity']} x {line['name']}" for line in cart["lines"])
             return (f"Your cart already has {items}, Rs {cart['total']}. Adding {name} {too_much} "
-                    'Say "clear my cart" to start fresh, or raise the limit.')
-        return f"Adding {name} {too_much} Tell me a higher limit if you want it."
+                    'Say "clear my cart" to start fresh, or tell me a new limit if you want to spend more.')
+        return f"Adding {name} {too_much} If you want to spend more, tell me a new limit."
     return f"I could not add {name}: {remove_dish_ids(error.get('message') or 'it was refused.')}"
 
 
@@ -360,6 +476,8 @@ def _refused_preview_reply(error: dict) -> str:
         return f"I could not prepare the order preview: {remove_dish_ids(error.get('message') or 'it was refused.')}"
     lines = ["I could not prepare the order preview. These safety checks failed:"]
     lines += [f"- {receipt_line(item)}" for item in failed]
+    if any(item["check"] == "limit" for item in failed):
+        lines.append("If you want to spend more, tell me a new limit.")  # only the user raises it
     lines.append("Tell me what to change.")
     return "\n".join(lines)
 
@@ -421,6 +539,7 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
                 if ok:
                     options = [convo.found[dish_id] for dish_id in call["args"]["dish_ids"]]
             elif call["name"] in allowed:
+                call["args"] = _with_limit(convo, call["name"], call["args"])  # what was really sent
                 ok, result = await call_tool(client, call["name"], call["args"])
             else:  # e.g. the model tries place_order: refused here, never sent
                 ok, result = False, {"error": {"code": "NOT_ALLOWED",
@@ -455,7 +574,42 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             text = _refused_preview_reply(refused_preview)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
-    return _failed(convo, start, "Sorry, that took too many steps. Could you say it more simply?", trace)
+    return _out_of_steps(convo, trace, preview, options)
+
+
+def _out_of_steps(convo: Conversation, trace: list, preview: dict | None, options: list | None) -> dict:
+    """The model used all its steps without answering. Code answers instead of an error:
+    the options or preview this turn made, if any; otherwise what was searched and an offer."""
+    if preview:
+        text = PREVIEW_REPLY
+    elif options:
+        text = "Here are some options."
+    else:
+        searched = _searched(trace)
+        text = (f"I searched for {searched} but found nothing that matched. " if searched else
+                "I could not find a match in a few tries. ")
+        text += "Would you like to try a different cuisine or budget?"
+    convo.messages.append({"role": "model", "text": text})
+    return _finish(convo, text, preview, options, trace)
+
+
+def _searched(trace: list) -> str:
+    """The searches the model made this turn, in words: '"dessert" under Rs 150, "sweet"'."""
+    seen = []
+    for entry in trace:
+        if entry["tool"] != "search_restaurants" or entry["by"] != "model":
+            continue
+        args, words = entry["args"], []
+        if args.get("query"):
+            words.append(f'"{args["query"]}"')
+        if args.get("cuisine"):
+            words.append(f"{args['cuisine']} food")
+        if args.get("max_price"):
+            words.append(f"under Rs {args['max_price']}")
+        described = " ".join(words) or "anything open"
+        if described not in seen:
+            seen.append(described)
+    return ", ".join(seen)
 
 
 def _city_closed_reply(closed: dict) -> str:
@@ -522,7 +676,12 @@ async def _confirm(client, convo: Conversation, preview: dict, text: str, trace:
     trace.append({"tool": "place_order", "args": {"confirmation_id": confirmation_id},
                   "ok": ok, "result": result, "by": "code"})
     show_again = None
-    if not ok:
+    if not ok and result["error"].get("code") == "CART_CHANGED":
+        # The yes was for an old cart. Nothing is ordered; code shows the cart as it is now.
+        show_again, refused = await _code_preview(client, convo, trace)
+        reply = f"{STALE_REPLY} Here is the updated order: check it, then confirm." if show_again \
+            else f"{STALE_REPLY}\n{refused}"
+    elif not ok:
         reply = f"I could not place the order: {result['error'].get('message')} Shall I preview it again?"
     elif result["status"] == "confirm_again":
         # Show the same preview again, now carrying the new id the server gave for the second yes.
@@ -561,6 +720,7 @@ def _answer(convo: Conversation, reply: str, preview: dict | None, options: list
             trace: list) -> dict:
     return {"reply": reply,
             "options": format_options(options) if options else None,
+            "option_details": option_details(options) if options else None,  # for the page's option rows
             "preview": format_preview(preview) if preview else None,
             "safety_checks": preview["safety_checks"] if preview else None,  # the page's checklist
             "awaiting_yes": convo.pending is not None,

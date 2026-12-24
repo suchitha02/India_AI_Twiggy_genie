@@ -15,7 +15,7 @@ STATIC = Path(__file__).parent.parent / "app" / "static"
 def user(base_url, monkeypatch):
     monkeypatch.setattr(genie, "MCP_URL", f"{base_url}/mcp")
     genie.conversations.clear()
-    token = auth.create_user(dict(diet="veg", allergens=[], city="Pune", budget=400))
+    token = auth.create_user(dict(diet="veg", allergens=[], city="Pune", budget=1000))  # above the Rs 600 limit used below
     return auth.user_id_for(f"Bearer {token}"), {"Authorization": f"Bearer {token}"}
 
 
@@ -47,7 +47,8 @@ def test_the_panel_reads_and_changes_the_cart(base_url, user):
     plus = httpx.patch(f"{base_url}/api/cart/items/{dish['id']}", headers=headers, json={"quantity": 3})
     assert plus.status_code == 422
     assert plus.json() | {"message": ""} == {"code": "OVER_LIMIT", "message": "",
-                                             "total": 3 * dish["price"], "limit": 600}
+                                             "total": 3 * dish["price"], "limit": 600,
+                                             "limit_text": "your limit (you said under Rs 600)"}
     assert service.view_cart(user_id)["lines"][0]["quantity"] == 2
 
     minus = httpx.patch(f"{base_url}/api/cart/items/{dish['id']}", headers=headers, json={"quantity": 1})
@@ -77,5 +78,5 @@ def test_editing_the_cart_on_the_panel_voids_a_waiting_confirm(base_url, user):
     httpx.patch(f"{base_url}/api/cart/items/{dish['id']}", headers=headers, json={"quantity": 2}).raise_for_status()
     confirm = httpx.post(f"{base_url}/api/genie/confirm", headers=headers,
                          json={"conversation_id": "c1", "preview_number": answer["preview_number"]})
-    assert "could not place" in confirm.json()["reply"]
+    assert confirm.json()["reply"].startswith(genie.STALE_REPLY)  # nothing ordered; a fresh preview instead
     assert httpx.get(f"{base_url}/api/orders", headers=headers).json() == []

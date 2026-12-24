@@ -128,10 +128,10 @@ def test_the_page_streams_with_the_token_and_writes_text_only():
     assert "innerHTML" not in js
 
 
-# ---------- with no active order, the most recent one as a final card ----------
+# ---------- only active orders are chat cards; the last finished one is a line in the cart ----------
 
 def test_order_list_gives_the_most_recent_order_first_with_its_final_status(base_url):
-    """The page shows orders[0] as a final card when nothing is on its way."""
+    """The page shows the newest finished order as the cart panel's "Last order" line."""
     user_id, headers = new_user()
     older = placed(user_id)
     newer = placed(user_id)
@@ -143,12 +143,43 @@ def test_order_list_gives_the_most_recent_order_first_with_its_final_status(base
     assert orders[1]["status"] == "DELIVERED"
 
 
-def test_the_page_shows_a_final_order_without_a_stream():
+def js_function(js, name):
+    start = js.index(f"function {name}(")
+    return js[start:js.index("\n}\n", start)]
+
+
+def test_a_finished_order_is_never_a_chat_card():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert "if (active.length === 0 && orders.length > 0) return showFinalOrder(orders[0]);" in js
-    start = js.index("function showFinalOrder")
-    final = js[start:js.index("\n}\n", start)]  # just that function
-    assert "fetch" not in final and "trackOrder" not in final  # no stream for a final order
+    assert "showFinalOrder" not in js
+    resume = js_function(js, "resumeTracking")
+    assert "showLastOrder(orders.find((order) => FINAL.includes(order.status)));" in resume
+    assert "const active = orders.filter((order) => !FINAL.includes(order.status));" in resume
+    assert "for (const order of active.reverse()) trackOrder(order.order_id);" in resume
+    assert "addOrderCard" not in resume  # cards only come from trackOrder, for active orders
+
+
+def test_an_order_that_finishes_leaves_the_chat_for_the_cart_panel():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    show = js_function(js, "showOrder")
+    assert show.index("if (FINAL.includes(order.status))") < show.index("card.status.textContent")
+    assert "card.item.remove();" in show and "showLastOrder(order);" in show
+
+
+def test_the_last_order_line_is_text_in_the_cart_panel():
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    cart = html[html.index('class="card cart"'):html.index("</section>", html.index('class="card cart"'))]
+    assert '<p id="last-order" class="last-order" hidden></p>' in cart
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    line = js_function(js, "showLastOrder")
+    assert "line.textContent = `Last order: ${order.order_id}, ${STATUS_NAMES[order.status]}, Rs ${order.total}`;" in line
+    assert "line.hidden = !order;" in line
+
+
+def test_new_chat_brings_back_only_active_orders():
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert '$("chat-log").replaceChildren();' in js_function(js, "startNewChat")
+    new_chat = js[js.index('$("new-chat").addEventListener'):]
+    assert "resumeTracking();" in new_chat[:new_chat.index("});")]
 
 
 def test_the_order_card_says_it_is_a_simulation():

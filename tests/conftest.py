@@ -33,6 +33,7 @@ def midday(monkeypatch):
     real = rules.is_open
     noon = datetime(2026, 12, 21, 13, 0, tzinfo=rules.IST)
     monkeypatch.setattr(rules, "is_open", lambda r, now=None: real(r, now or noon))
+    monkeypatch.setattr(rules, "now_ist", lambda: noon)  # city_closed passes "now" to is_open itself
 
 
 @pytest.fixture(scope="session")

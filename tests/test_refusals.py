@@ -19,7 +19,8 @@ def genie_uses_test_server(base_url, monkeypatch):
 
 @pytest.fixture
 def who():
-    token = auth.create_user(dict(diet="nonveg", allergens=["peanut"], city="Bengaluru", budget=500))
+    # Budget above the Rs 600 stated below, so the stated limit is the one that counts.
+    token = auth.create_user(dict(diet="nonveg", allergens=["peanut"], city="Bengaluru", budget=1000))
     return auth.user_id_for(f"Bearer {token}"), token
 
 
@@ -44,8 +45,8 @@ def over_limit_setup(user_id):
 
 def limit_reply(cart_lines, cart_total, name, new_total):
     return (f"Your cart already has {cart_lines}, Rs {cart_total}. Adding {name} would make it "
-            f"Rs {new_total}, above your limit of Rs 600. Say \"clear my cart\" to start fresh, "
-            "or raise the limit.")
+            f"Rs {new_total}, above your limit (you said under Rs 600). Say \"clear my cart\" to start fresh, "
+            "or tell me a new limit if you want to spend more.")
 
 
 # ---------- 1. a refused add: code writes the reply ----------
@@ -76,11 +77,12 @@ def test_a_model_add_over_the_limit_gets_a_code_reply(who):
 def test_a_single_dish_over_the_limit(who):
     user_id = who[0]
     dish = service.search(user_id)[0]["dishes"][0]
-    model = Script(calls(("search_restaurants", {})),
-                   calls(("add_to_cart", {"dish_id": dish["id"], "max_total": 100})), says("Hmm."))
-    result = chat(who, "under Rs 100 please", model)
+    # Searched before the limit was said: a search after it would not show this dish.
+    chat(who, "show me something", Script(calls(("search_restaurants", {})), says("Here.")))
+    model = Script(calls(("add_to_cart", {"dish_id": dish["id"], "max_total": 100})), says("Hmm."))
+    result = chat(who, "add it, under Rs 100 please", model)
     assert result["reply"] == (f"Adding {dish['name']} would make it Rs {dish['price']}, above your limit "
-                               "of Rs 100. Tell me a higher limit if you want it.")
+                               "(you said under Rs 100). If you want to spend more, tell me a new limit.")
 
 
 def test_any_other_refused_add_is_explained_by_code(who):
@@ -102,7 +104,8 @@ def test_over_limit_refusal_carries_the_numbers(who):
     with pytest.raises(Exception) as refused:
         service.add_to_cart(user_id, other["id"])
     assert refused.value.code == "OVER_LIMIT"
-    assert refused.value.details == {"total": 2 * dish["price"] + other["price"], "limit": 600}
+    assert refused.value.details == {"total": 2 * dish["price"] + other["price"], "limit": 600,
+                                     "limit_text": "your limit (you said under Rs 600)"}
 
 
 # ---------- 2. the model's text offers only dishes code has shown ----------

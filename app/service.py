@@ -101,6 +101,13 @@ def search(user_id: int, query="", cuisine="", veg_only=False, max_price=None, m
         excluded = _excluded(user, exclude_allergens, cart.extra_allergens if cart else [])
         q = s.query(Dish, Restaurant).join(Restaurant, Dish.restaurant_id == Restaurant.id)
         q = q.filter(Restaurant.city == user.city, Restaurant.rating >= min_rating)
+        if cuisine.strip().lower() in rules.DIET_WORDS:
+            cuisine = ""  # a diet, not a cuisine: the profile diet already filters below
+        # "spicy" typed as search text: never in a name, so it becomes a spice filter. A spice
+        # filter the caller gave wins; the words are dropped from the text either way.
+        query, wants_min, wants_max = rules.spice_from_query(query)
+        if min_spice is None and max_spice is None:
+            min_spice, max_spice = wants_min, wants_max
         if cuisine:
             q = q.filter(Restaurant.cuisine.ilike(f"%{cuisine}%"))
         words = query.lower().split()
@@ -209,12 +216,29 @@ def add_to_cart(user_id: int, dish_id: str, quantity=1, exclude_allergens=None, 
         return _checked_view(s, cart, user)
 
 
+def _effective_limit(user: User, cart: Cart) -> int | None:
+    """The cart total may not go above this: the limit the user stated (max_total), or their
+    profile budget if that is lower. With no stated limit there is none: the budget only warns."""
+    if cart.max_total is None:
+        return None
+    return min(cart.max_total, user.budget)
+
+
+def _limit_words(user: User, cart: Cart) -> str:
+    """The limit in words, saying where it came from."""
+    limit = _effective_limit(user, cart)
+    if limit == cart.max_total:
+        return f"your limit (you said under Rs {limit})"
+    return f"your budget of Rs {limit} (you said under Rs {cart.max_total})"
+
+
 def _checked_view(s, cart: Cart, user: User) -> dict:
     """Refuse a change that breaks the stated limit (the transaction is rolled back)."""
     view = _view(s, cart, user)
-    if cart.max_total is not None and view["total"] > cart.max_total:
-        raise Refused("OVER_LIMIT", f"Total would be Rs {view['total']}, above your limit of Rs {cart.max_total}",
-                      total=view["total"], limit=cart.max_total)
+    limit = _effective_limit(user, cart)
+    if limit is not None and view["total"] > limit:
+        raise Refused("OVER_LIMIT", f"Total would be Rs {view['total']}, above {_limit_words(user, cart)}",
+                      total=view["total"], limit=limit, limit_text=_limit_words(user, cart))
     return view
 
 
@@ -232,6 +256,16 @@ def set_quantity(user_id: int, dish_id: str, quantity: int) -> dict:
         cart.items = {k: v for k, v in items.items() if v}
         cart.version += 1
         return _checked_view(s, cart, user) if increased else _view(s, cart, user)
+
+
+def forget_limit(user_id: int) -> dict:
+    """Forget the spending limit the user stated; items are kept. The page calls this when
+    it starts a new chat: the cart outlives a chat, a limit said in the old chat does not."""
+    with session() as s:
+        cart = _cart(s, user_id)
+        cart.max_total = None
+        cart.version += 1  # a preview made under the old limit is no longer valid
+        return _view(s, cart, s.get(User, user_id))
 
 
 def clear_cart(user_id: int) -> dict:
@@ -313,7 +347,7 @@ def _safety_checks(s, user: User, cart: Cart) -> tuple[list[dict], dict, int]:
     hits = [f"{d.name} contains {', '.join(f'{a} ({source(a)})' for a in found)}" for d, found in hits if found]
     named = [f"{a} ({source(a)})" for a in sorted(profile | said)]
     off_diet = [d.name for d in dishes if not rules.diet_allows(user.diet, d.veg_type, d.jain_friendly)]
-    total, limit = view["total"], cart.max_total
+    total, limit = view["total"], _effective_limit(user, cart)
     return [
         _check("delivery_area", restaurant.city == user.city,
                f"{restaurant.name} is in {restaurant.city}" + ("" if restaurant.city == user.city
@@ -331,8 +365,8 @@ def _safety_checks(s, user: User, cart: Cart) -> tuple[list[dict], dict, int]:
                f"All {count} allowed on a {user.diet} diet"),
         _check("limit", limit is None or total <= limit,
                f"No limit set for this order (usual budget Rs {user.budget})" if limit is None else
-               f"Rs {total} is within your limit of Rs {limit}" if total <= limit else
-               f"Rs {total} is above your limit of Rs {limit}"),
+               f"Rs {total} is within {_limit_words(user, cart)}" if total <= limit else
+               f"Rs {total} is above {_limit_words(user, cart)}"),
         _info("eta", f"About {eta} minutes to {user.address}"),
         _info("second_yes", f"Rs {total} is above Rs {HIGH_VALUE}: a second yes will be needed"
               if total > HIGH_VALUE else f"Rs {total}: one yes is enough"),
@@ -348,7 +382,10 @@ def _validate(s, user: User, cart: Cart) -> tuple[dict, int, list[dict]]:
     checks, view, eta = _safety_checks(s, user, cart)
     for item in checks:
         if item["status"] == "fail":
-            extra = {"total": view["total"], "limit": cart.max_total} if item["check"] == "limit" else {}
+            extra = {}
+            if item["check"] == "limit":
+                extra = {"total": view["total"], "limit": _effective_limit(user, cart),
+                         "limit_text": _limit_words(user, cart)}
             raise Refused(REFUSAL_CODES[item["check"]], item["why"], safety_checks=checks, **extra)
     return view, eta, checks
 

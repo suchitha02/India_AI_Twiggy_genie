@@ -31,9 +31,12 @@ def search_restaurants(ctx: Context, query: str = "", cuisine: str = "", veg_onl
                        max_spice: int | None = None,
                        exclude_allergens: list[str] | None = None) -> SearchResult:
     """Find open restaurants in the user's city with dishes safe for their diet and allergies.
-    `query` matches words in dish or restaurant names. Spice runs from 0 to 5.
+    `query` is only for words in dish or restaurant names. Spiciness is a filter, not a search
+    word: for "spicy" use min_spice (0 to 5), for "mild" use max_spice.
+    `cuisine` is only for cuisines (e.g. South Indian, Chinese). Diet comes from the user's
+    profile and is always applied: never put a diet in cuisine or query.
     If nothing is found because every restaurant in the city is closed, city_closed says when
-    the first one opens."""
+    the first one opens. Allergy names: use only dairy, gluten, soy, peanut, tree_nut, egg, shellfish (butter or paneer is dairy)."""
     restaurants = call(
         ctx, service.search, query=query, cuisine=cuisine, veg_only=veg_only, max_price=max_price,
         min_rating=min_rating, max_eta=max_eta_minutes, min_spice=min_spice, max_spice=max_spice,
@@ -52,7 +55,8 @@ def get_menu(ctx: Context, restaurant_id: str) -> Menu:
 @mcp.tool()
 def add_to_cart(ctx: Context, dish_id: str, quantity: int = 1,
                 exclude_allergens: list[str] | None = None, max_total: int | None = None) -> CartView:
-    """Add a dish. max_total is a spending limit the user stated, in rupees."""
+    """Add a dish. max_total is a spending limit the user stated, in rupees.
+    Allergy names: use only dairy, gluten, soy, peanut, tree_nut, egg, shellfish (butter or paneer is dairy)."""
     return CartView(**call(ctx, service.add_to_cart, dish_id, quantity, exclude_allergens, max_total))
 
 
@@ -83,7 +87,8 @@ def view_cart(ctx: Context) -> CartView:
 @mcp.tool()
 def preview_order(ctx: Context, exclude_allergens: list[str] | None = None,
                   max_total: int | None = None) -> Preview:
-    """Validate the cart and return a confirmation id. Show this to the user and wait for a yes."""
+    """Validate the cart and return a confirmation id. Show this to the user and wait for a yes.
+    Allergy names: use only dairy, gluten, soy, peanut, tree_nut, egg, shellfish (butter or paneer is dairy)."""
     return Preview(**call(ctx, service.preview_order, exclude_allergens, max_total))
 
 

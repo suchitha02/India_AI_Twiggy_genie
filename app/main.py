@@ -149,6 +149,10 @@ class ChatMessage(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
 
 
+class ReviewPreview(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=100)
+
+
 class ConfirmPreview(BaseModel):
     conversation_id: str = Field(min_length=1, max_length=100)
     preview_number: int
@@ -262,6 +266,11 @@ def empty_cart(user=Depends(current_user)):
     return service.clear_cart(user)
 
 
+@app.delete("/api/cart/limit")
+def forget_limit(user=Depends(current_user)):
+    return service.forget_limit(user)
+
+
 @app.post("/api/orders/preview")
 def preview(user=Depends(current_user)):
     return service.preview_order(user)
@@ -339,6 +348,19 @@ async def genie_confirm(body: ConfirmPreview, user=Depends(current_user), author
 
 
 turn_tasks: set[asyncio.Task] = set()  # asyncio keeps only weak references to running tasks
+
+
+@app.post("/api/genie/review")
+async def genie_review(body: ReviewPreview, user=Depends(current_user), authorization: str = Header()):
+    """The "Review updated order" button: our code previews the current cart; the model is
+    not asked. Tool calls come back in the same form as the stream."""
+    token = authorization.partition(" ")[2].strip()
+    genie.claim_turn(user, body.conversation_id)
+    try:
+        answer = await genie.review(user, token, body.conversation_id)
+    finally:
+        genie.release_turn(user, body.conversation_id)
+    return answer | {"tool_calls": [genie.public_tool(entry) for entry in answer["tool_calls"]]}
 
 
 @app.post("/api/genie/chat/stream")

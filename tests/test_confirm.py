@@ -156,7 +156,7 @@ def test_a_refused_order_is_explained_without_tool_names(base_url, user, monkeyp
     number = a_preview(base_url, headers, monkeypatch)
     service.set_quantity(user_id, "D0001", 3)  # the cart changes after the preview
     reply = confirm(base_url, headers, number).json()["reply"]
-    assert "changed since the preview" in reply and "Shall I preview it again?" in reply
+    assert reply.startswith(genie.STALE_REPLY)  # and a fresh preview: see test_stale_preview.py
     assert "preview_order" not in reply and service.order_history(user_id) == []
 
 
