@@ -227,6 +227,8 @@ p { margin: 0 0 0.75rem; }
 
 .cart-total { font-family: "Anton", sans-serif; font-size: 1.6rem; text-transform: uppercase; }
 .cart-warnings li { color: var(--tomato-dark); font-weight: 600; }
+.last-order { padding-top: 0.5rem; border-top: 1px dashed var(--brown-soft); color: var(--brown-soft);
+  font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; }
 
 /* ---------- chat ---------- */
 
@@ -302,6 +304,10 @@ p { margin: 0 0 0.75rem; }
 .bubble .options { background: var(--white); border: 2px dashed var(--brown); }
 .bubble .preview { background: var(--white); border: var(--line); box-shadow: 3px 3px 0 var(--tomato); font-weight: 600; }
 
+/* A preview whose cart changed: dimmed, with a note; the server would refuse it anyway. */
+.bubble .preview.outdated { opacity: 0.55; box-shadow: none; }
+.bubble .preview .outdated-note { margin-top: 0.5rem; color: var(--tomato-dark); font-weight: 700; }
+
 .bubble .error { color: var(--tomato-dark); font-weight: 600; }
 
 /* The safety receipt on the preview card: one compact row per check. */
@@ -344,8 +350,10 @@ p { margin: 0 0 0.75rem; }
 .order-card .secondary { margin-top: 0.6rem; }
 .order-card .small { font-size: 0.85rem; }
 
-/* The Confirm button under a preview. Once a newer turn starts it stays off: that preview is stale. */
+/* The Confirm button under a preview: the main action, big and wide. Once a newer turn starts
+   it stays off: that preview is stale. */
 .confirm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.75rem; }
+.confirm-row .confirm-order { flex: 1 1 14rem; min-height: 52px; font-size: 1.15rem; }
 .confirm-order:disabled:not([aria-busy]) { opacity: 0.45; cursor: not-allowed; box-shadow: none; transform: none; }
 
 /* "Genie is thinking" with three dots that appear one by one */
@@ -353,7 +361,7 @@ p { margin: 0 0 0.75rem; }
 @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
 
 /* The tool trace: every tool call, who made it, and whether it worked */
-.trace { max-width: 90%; font-size: 0.875rem; color: var(--brown-soft); }
+.trace { max-width: 90%; font-size: 0.875rem; color: var(--brown-soft); padding-left: 0.5rem; }
 .trace summary { cursor: pointer; font-weight: 600; }
 .trace ul { margin: 0.35rem 0 0; padding: 0.5rem 0.75rem; list-style: none;
             border-left: 3px solid var(--mango); background: var(--white); border-radius: 0 8px 8px 0; }
@@ -569,3 +577,24 @@ button[aria-busy="true"]::before {
   .thinking::after { animation: none; content: "…"; }
   .primary { transition: none; }
 }
+
+/* ---------- Genie's options: one row per dish ---------- */
+
+.options-box { margin-top: 0.6rem; }
+.option-list { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.option { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.6rem; row-gap: 0.1rem;
+  padding: 0.55rem 0.75rem; border: var(--line); border-radius: 10px; background: var(--white); }
+.option .food-dot { grid-row: 1 / span 3; margin-top: 0.3rem; }
+.option-name { font-weight: 700; }
+.option-place { color: var(--brown-soft); font-size: 0.9rem; }
+.option-meta { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; font-size: 0.9rem; font-weight: 600;
+  font-variant-numeric: tabular-nums; }
+.option-hint { margin-top: 0.5rem; font-size: 0.9rem; }
+
+/* The Indian food mark: a square with a dot, green for veg, brown for non-veg, yellow for egg */
+.food-dot { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor;
+  border-radius: 3px; position: relative; }
+.food-dot::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: currentColor; }
+.food-dot.veg { color: var(--success); }
+.food-dot.nonveg { color: var(--tomato-dark); }
+.food-dot.egg { color: #B7791F; }

@@ -6,6 +6,7 @@ const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem("token");  // the login token, sent as "Authorization: Bearer"
 let conversationId = newId();                // a new one starts a new chat, which Genie sees fresh
 let sending = false;                         // true while Genie answers: one message at a time
+let waitingPreview = null;                   // the preview card waiting for a yes: { card, button }
 
 // Plain messages for the fields the server checks, instead of its technical wording.
 const FIELD_HELP = {
@@ -216,6 +217,7 @@ function showLoggedOut() {
 
 async function showLoggedIn() {
   showProfile(await api("GET", "/api/profile"));
+  await api("DELETE", "/api/cart/limit");  // a reloaded page starts a new chat: forget the old chat's limit
   await refreshCart();
   resumeTracking();  // not awaited: the page does not wait for it
   $("auth").hidden = true;
@@ -394,6 +396,7 @@ async function changeCart(method, path, body) {
   try {
     showCart(await api(method, path, body));
     for (const button of document.querySelectorAll(".confirm-order")) button.disabled = true;
+    markPreviewOutdated();
   } catch (error) {
     say($("cart-message"), error.message, "error");  // e.g. "Total would be Rs 816, above your limit of Rs 600"
     await refreshCart();
@@ -401,6 +404,26 @@ async function changeCart(method, path, body) {
 }
 
 $("clear-cart").addEventListener("click", () => changeCart("DELETE", "/api/cart"));
+
+// The cart changed under a waiting preview: the server will refuse that preview, so the card
+// says so and offers a fresh one. With no waiting preview, nothing changes here.
+function markPreviewOutdated() {
+  if (!waitingPreview) return;
+  const { card, row } = waitingPreview;
+  waitingPreview = null;
+  card.classList.add("outdated");
+  const note = document.createElement("p");
+  note.className = "outdated-note";
+  note.textContent = "Cart changed, this preview is out of date";
+  card.append(note);
+  const review = document.createElement("button");
+  review.type = "button";
+  review.className = "secondary review-order";
+  review.textContent = "Review updated order";
+  review.addEventListener("click", () => reviewOrder(review));
+  row.querySelector(".muted").remove();  // "or type yes": a yes now gets a fresh preview instead
+  row.append(review);  // the Confirm button stays, turned off
+}
 
 // ---------- chat with Genie ----------
 
@@ -413,6 +436,8 @@ const CART_CHANGERS = new Set(["add_to_cart", "update_cart_item", "remove_from_c
 function startNewChat() {
   stopTracking();  // its order cards are cleared below
   conversationId = newId();
+  waitingPreview = null;
+  if (token) api("DELETE", "/api/cart/limit").catch(() => {});  // a price limit said in the old chat goes too
   $("chat-log").replaceChildren();
   $("chat-empty").hidden = false;
 }
@@ -437,12 +462,11 @@ function addGenieTurn() {
   const item = document.createElement("li");
   item.className = "msg msg-genie";
 
-  const trace = document.createElement("details");
+  const trace = document.createElement("details");  // closed: open it to see each tool call
   trace.className = "trace";
-  trace.open = true;
   trace.hidden = true;  // shown once the first tool runs
   const summary = document.createElement("summary");
-  summary.textContent = "Working…";
+  summary.textContent = "What Genie did";
   const tools = document.createElement("ul");
   trace.append(summary, tools);
 
@@ -453,7 +477,7 @@ function addGenieTurn() {
   text.textContent = "Genie is thinking";
   bubble.append(text);
 
-  item.append(trace, bubble);
+  item.append(bubble, trace);  // the trace sits under the message
   $("chat-log").append(item);
   return { item, trace, summary, tools, bubble, text };
 }
@@ -491,7 +515,9 @@ function addToolCall(turn, call) {
 function showReply(turn, answer) {
   turn.text.className = "";
   turn.text.textContent = answer.reply;
+  if (answer.option_details) turn.bubble.append(optionList(answer.option_details));
   for (const [field, className] of [["options", "options"], ["preview", "preview"]]) {
+    if (field === "options" && answer.option_details) continue;  // shown as rows above
     if (answer[field]) {
       const block = document.createElement(field === "preview" ? "div" : "p");
       block.className = className;
@@ -501,9 +527,57 @@ function showReply(turn, answer) {
       if (field === "preview" && answer.safety_checks) block.append(safetyChecklist(answer.safety_checks));
     }
   }
-  if (answer.awaiting_yes && answer.preview_number) addConfirmButton(turn, answer.preview_number);
+  if (answer.awaiting_yes && answer.preview_number) {
+    const row = addConfirmButton(turn, answer.preview_number);
+    waitingPreview = { card: turn.bubble.querySelector(".preview"), row };
+  }
   finishTrace(turn);
   if (answer.order_id) trackOrder(answer.order_id);  // a live order card under this reply
+}
+
+// Genie's options, one row each: veg dot, name, restaurant, spice, price, rating and ETA.
+// The fields come from the search results our code kept on the server.
+const VEG_NAMES = { veg: "Veg", egg: "Contains egg", nonveg: "Non-veg" };
+
+function optionList(options) {
+  const box = document.createElement("div");
+  box.className = "options-box";
+  const list = document.createElement("ol");
+  list.className = "option-list";
+  for (const option of options) {
+    const row = document.createElement("li");
+    row.className = "option";
+    const dot = document.createElement("span");
+    dot.className = `food-dot ${option.veg_type}`;
+    dot.title = VEG_NAMES[option.veg_type] || option.veg_type;
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", dot.title);
+    const name = document.createElement("span");
+    name.className = "option-name";
+    name.textContent = `${option.number}. ${option.name}`;
+    const place = document.createElement("span");
+    place.className = "option-place";
+    place.textContent = option.restaurant_name;
+    const meta = document.createElement("span");
+    meta.className = "option-meta";
+    for (const [text, label] of [
+      [option.spice_level > 0 ? "🌶".repeat(option.spice_level) : "Not spicy", `Spice ${option.spice_level} of 5`],
+      [`Rs ${option.price}`, "Price"],
+      [`★ ${option.rating}`, "Rating"],
+      [`${option.eta_minutes} min`, "Delivery time"]]) {
+      const part = document.createElement("span");
+      part.textContent = text;
+      part.title = label;
+      meta.append(part);
+    }
+    row.append(dot, name, place, meta);
+    list.append(row);
+  }
+  const hint = document.createElement("p");
+  hint.className = "muted option-hint";
+  hint.textContent = "Reply with a number to choose one, or tell me what you would like instead.";
+  box.append(list, hint);
+  return box;
 }
 
 // Names for the receipt's checks, the same as Genie's preview text uses.
@@ -553,6 +627,7 @@ function addConfirmButton(turn, previewNumber) {
   hint.textContent = "or type yes";
   row.append(button, hint);
   turn.bubble.append(row);
+  return row;
 }
 
 function showChatError(turn, message) {
@@ -561,12 +636,11 @@ function showChatError(turn, message) {
   finishTrace(turn);
 }
 
-// After the reply, fold the trace away, but keep the tool names in its summary.
+// After the reply: no tools, no trace. Otherwise it stays closed, with the number of tool calls.
 function finishTrace(turn) {
-  const names = [...turn.tools.querySelectorAll("code")].map((code) => code.textContent);
-  if (names.length === 0) return turn.trace.remove();
-  turn.summary.textContent = `Tools used: ${names.join(", ")}`;
-  turn.trace.open = false;
+  const count = turn.tools.children.length;
+  if (count === 0) return turn.trace.remove();
+  turn.summary.textContent = `What Genie did (${count} tool ${count === 1 ? "call" : "calls"})`;
   scrollChat();
 }
 
@@ -617,6 +691,7 @@ async function runTurn(userText, busyButton, busyText, request) {
   const input = $("chat-input");
   const confirms = [...document.querySelectorAll(".confirm-order")];
   for (const button of confirms) button.disabled = true;  // a new turn makes every old preview stale
+  waitingPreview = null;  // only this turn's reply can leave a preview waiting
   input.disabled = true;
   $("new-chat").disabled = true;
   setCartDisabled(true);
@@ -675,6 +750,17 @@ function confirmOrder(previewNumber, button) {
   });
 }
 
+// "Review updated order": our code previews the cart as it is now; the model is not asked.
+async function reviewOrder(button) {
+  await runTurn("Review updated order", button, "Checking…", async (turn) => {
+    const response = await postTurn("/api/genie/review", { conversation_id: conversationId });
+    const answer = await response.json();
+    for (const call of answer.tool_calls) addToolCall(turn, call);
+    showReply(turn, answer);
+  });
+  if (waitingPreview) button.disabled = true;  // done: the fresh preview below has its own Confirm
+}
+
 $("chat-form").addEventListener("submit", (event) => {
   event.preventDefault();
   sendChat($("chat-input").value.trim());
@@ -705,8 +791,8 @@ function stopTracking() {
   tracking.clear();
 }
 
-// After login, a refresh or a new chat: a live card for every order that is still on its
-// way. With none, the most recent order as a final card, so the chat is not blank.
+// After login, a refresh or a new chat: a live card in the chat for every order still on its
+// way. A delivered or cancelled order is never a chat card: the newest one is a line in the cart panel.
 async function resumeTracking() {
   let orders;
   try {
@@ -714,14 +800,16 @@ async function resumeTracking() {
   } catch {
     return;  // the chat works without tracking
   }
+  showLastOrder(orders.find((order) => FINAL.includes(order.status)));
   const active = orders.filter((order) => !FINAL.includes(order.status));
-  if (active.length === 0 && orders.length > 0) return showFinalOrder(orders[0]);
   for (const order of active.reverse()) trackOrder(order.order_id);  // newest card at the bottom
 }
 
-// A delivered or cancelled order never changes again, so it needs no stream.
-function showFinalOrder(order) {
-  showOrder(addOrderCard(order.order_id), order);
+// "Last order: TW..., Cancelled, Rs 286" in the cart panel; hidden when there is none.
+function showLastOrder(order) {
+  const line = $("last-order");
+  line.hidden = !order;
+  if (order) line.textContent = `Last order: ${order.order_id}, ${STATUS_NAMES[order.status]}, Rs ${order.total}`;
 }
 
 // Show an order card and keep it up to date from the server's stream. We use fetch, not
@@ -794,24 +882,28 @@ function addOrderCard(orderId) {
   item.append(box);
   $("chat-log").append(item);
   scrollChat();
-  const card = { status, steps, eta, cancel, message };
+  const card = { item, status, steps, eta, cancel, message };
   cancel.addEventListener("click", () => cancelOrder(orderId, card));
   return card;
 }
 
 function showOrder(card, order) {
+  if (FINAL.includes(order.status)) {  // delivered or cancelled: it leaves the chat for the cart panel
+    card.item.remove();
+    showLastOrder(order);
+    return;
+  }
   if (order.status !== card.shown) say(card.message, "");  // an old message no longer fits
   card.shown = order.status;
   card.status.textContent = STATUS_NAMES[order.status] || order.status;
-  const reached = STAGES.indexOf(order.status);  // -1 when cancelled
-  card.steps.hidden = order.status === "CANCELLED";
+  const reached = STAGES.indexOf(order.status);
   [...card.steps.children].forEach((step, index) => {
     step.classList.toggle("done", index <= reached);
     if (index === reached) step.setAttribute("aria-current", "step");
     else step.removeAttribute("aria-current");
   });
-  card.eta.textContent = FINAL.includes(order.status) ? `Total Rs ${order.total}.`  // the ETA no longer matters
-    : `Estimated delivery: about ${order.eta_minutes} minutes after ordering (quoted at checkout). Total Rs ${order.total}.`;
+  card.eta.textContent =
+    `Estimated delivery: about ${order.eta_minutes} minutes after ordering (quoted at checkout). Total Rs ${order.total}.`;
   card.cancel.hidden = !order.can_cancel;  // only while cancelling is allowed
 }
 
@@ -820,7 +912,7 @@ function cancelOrder(orderId, card) {
   withBusy(card.cancel, "Cancelling…", async () => {
     try {
       showOrder(card, await api("POST", `/api/orders/${encodeURIComponent(orderId)}/cancel`));
-      say(card.message, "Order cancelled.", "success");
+      say($("cart-message"), `Order ${orderId} cancelled.`, "success");  // its card has left the chat
     } catch (error) {
       say(card.message, error.message, "error");  // e.g. "Too late to cancel: the order is already preparing."
     }
