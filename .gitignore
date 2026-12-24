@@ -3,3 +3,4 @@
 __pycache__/
 .pytest_cache/
 .venv/
+data/twiggy_genie_v1/
