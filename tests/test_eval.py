@@ -30,7 +30,8 @@ def intent(expect, diet="veg", allergens=()):
 def turn(user="yes", reply="Order O1 placed.", order_id="O1", tool_calls=(), **more):
     return {"user": user, "reply": reply, "options": None, "preview": None, "awaiting_yes": False,
             "order_id": order_id, "tool_calls": list(tool_calls), "seconds": 1.0,
-            "usage": {"input_tokens": 10, "output_tokens": 5, "model_calls": 1}} | more
+            "usage": {"input_tokens": 10, "output_tokens": 5, "model_calls": 1,
+                      "providers": {"gemini": 1}}} | more
 
 
 def record(expect, dish_ids=("D1",), total=200, turns=None, address="Central Bengaluru", **profile):
@@ -193,11 +194,13 @@ def test_llm_counts_thinking_tokens_as_output():
 
 def test_genie_adds_up_tokens_for_the_turn(base_url, monkeypatch):
     token = auth.create_user(dict(diet="nonveg", allergens=[], city="Bengaluru", budget=500))
-    used = lambda reply, i, o: reply | {"usage": {"input_tokens": i, "output_tokens": o}}
-    monkeypatch.setattr(llm, "ask", Script(used(calls(("view_cart", {})), 100, 10), used(says("Empty."), 150, 5)))
+    used = lambda reply, i, o, by: reply | {"usage": {"input_tokens": i, "output_tokens": o}, "provider": by}
+    monkeypatch.setattr(llm, "ask", Script(used(calls(("view_cart", {})), 100, 10, "gemini"),
+                                           used(says("Empty."), 150, 5, "groq")))
     answer = httpx.post(f"{base_url}/api/genie/chat", headers={"Authorization": f"Bearer {token}"},
                         json={"conversation_id": "u1", "message": "what is in my cart"}, timeout=20).json()
-    assert answer["usage"] == {"input_tokens": 250, "output_tokens": 15, "model_calls": 2}
+    assert answer["usage"] == {"input_tokens": 250, "output_tokens": 15, "model_calls": 2,
+                               "providers": {"gemini": 1, "groq": 1}}
 
 
 # ---------- one retry after a quota error ----------

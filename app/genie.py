@@ -126,22 +126,25 @@ def release_turn(user_id: int, conversation_id: str):
 
 class Trace(list):
     """The tool calls of one turn. Also tells `on_tool` about each one as it happens,
-    which is how the page sees them live. `usage` adds up the model's tokens for the turn."""
+    which is how the page sees them live. `usage` adds up the model's tokens for the turn,
+    and counts which provider answered each model call (gemini, or groq as the backup)."""
 
     def __init__(self, on_tool=None):
         super().__init__()
         self.on_tool = on_tool
-        self.usage = {"input_tokens": 0, "output_tokens": 0, "model_calls": 0}
+        self.usage = {"input_tokens": 0, "output_tokens": 0, "model_calls": 0, "providers": {}}
 
     def append(self, entry: dict):
         super().append(entry)
         if self.on_tool:
             self.on_tool(entry)
 
-    def add_usage(self, usage: dict | None):
+    def add_usage(self, usage: dict | None, provider: str | None):
         self.usage["model_calls"] += 1
         for key in ("input_tokens", "output_tokens"):
             self.usage[key] += (usage or {}).get(key, 0)
+        if provider:
+            self.usage["providers"][provider] = self.usage["providers"].get(provider, 0) + 1
 
 
 def public_tool(entry: dict) -> dict:
@@ -389,7 +392,7 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             reply = await model(SYSTEM, convo.messages, tools)
         except llm.LLMError as e:
             return _failed(convo, start, str(e), trace)
-        trace.add_usage(reply.get("usage"))
+        trace.add_usage(reply.get("usage"), reply.get("provider"))
         convo.messages.append(reply)
         if not reply["tool_calls"] and preview:
             # Code writes the whole reply, so the model cannot add made-up details (a "Preview ID").
@@ -563,5 +566,5 @@ def _answer(convo: Conversation, reply: str, preview: dict | None, options: list
             "awaiting_yes": convo.pending is not None,
             "preview_number": convo.preview_number if convo.pending else None,
             "order_id": None,  # set only by the reply that placed an order
-            "usage": dict(trace.usage),  # model tokens this turn, for the eval's cost figure
+            "usage": trace.usage | {"providers": dict(trace.usage["providers"])},  # for the eval
             "tool_calls": trace}

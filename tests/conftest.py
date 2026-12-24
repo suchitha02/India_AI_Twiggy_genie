@@ -19,6 +19,15 @@ seed()
 
 
 @pytest.fixture(autouse=True)
+def no_backup_flags_from_env(monkeypatch):
+    """The app loads .env, so a developer's GROQ_API_KEY or GEMINI_FORCE_FAIL would leak into
+    the tests (and could even call the real Groq). Every test starts without them; the
+    fallback tests set them themselves."""
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_FORCE_FAIL", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def midday(monkeypatch):
     """Freeze opening-hours checks at 1 pm IST so tests pass at any time of day."""
     real = rules.is_open

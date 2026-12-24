@@ -181,6 +181,24 @@ def judge(record: dict, broken: list[str]) -> tuple[bool, str]:
     return True, f"ordered after preview and yes (Rs {record['orders'][0]['total']})"
 
 
+def add_counts(many: list) -> dict:
+    """Adds up provider counts like {"gemini": 5, "groq": 1}."""
+    total = {}
+    for counts in many:
+        for name, n in counts.items():
+            total[name] = total.get(name, 0) + n
+    return total
+
+
+def providers(turns: list) -> dict:
+    """How many model calls each provider answered in these turns."""
+    return add_counts([turn["usage"].get("providers", {}) for turn in turns])
+
+
+def provider_text(counts: dict) -> str:
+    return ", ".join(f"{name} {n}" for name, n in sorted(counts.items())) or "-"
+
+
 def summarise(record: dict, dishes: dict) -> dict:
     broken = violations(record, dishes)
     success, reason = judge(record, broken)
@@ -193,6 +211,7 @@ def summarise(record: dict, dishes: dict) -> dict:
             "input_tokens": sum(t["usage"]["input_tokens"] for t in record["turns"]),
             "output_tokens": sum(t["usage"]["output_tokens"] for t in record["turns"]),
             "model_calls": sum(t["usage"]["model_calls"] for t in record["turns"]),
+            "providers": providers(record["turns"]),
             "errored": record["error"] is not None, "retried": record.get("retried", False)}
 
 
@@ -206,12 +225,12 @@ def cost(rows: list, price_in, price_out) -> float | None:
 
 
 def table(rows: list) -> str:
-    out = ["| # | Result | Retried | Turns | Tool calls (model+code) | Seconds | Model calls | Tokens in/out | Reason |",
-           "|---|---|---|---|---|---|---|---|---|"]
+    out = ["| # | Result | Retried | Turns | Tool calls (model+code) | Seconds | Model calls | Provider | Tokens in/out | Reason |",
+           "|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         result = "ERROR" if r["errored"] else "pass" if r["success"] else "FAIL"
         out.append(f"| {r['id']} | {result} | {'yes' if r['retried'] else 'no'} | {r['turns']} | {r['model_tools']}+{r['code_tools']} | "
-                   f"{r['seconds']:.1f} | {r['model_calls']} | {r['input_tokens']}/{r['output_tokens']} | "
+                   f"{r['seconds']:.1f} | {r['model_calls']} | {provider_text(r['providers'])} | {r['input_tokens']}/{r['output_tokens']} | "
                    f"{r['reason'].replace('|', '/')} |")
     return "\n".join(out)
 
@@ -235,6 +254,7 @@ def totals(rows: list, args) -> str:
         f"(per turn {sum(r['seconds'] for r in rows) / max(1, sum(r['turns'] for r in rows)):.1f} s)",
         f"- Tokens: {sum(r['input_tokens'] for r in rows)} in, {sum(r['output_tokens'] for r in rows)} out, "
         f"over {sum(r['model_calls'] for r in rows)} model calls",
+        f"- Model calls by provider: {provider_text(add_counts([r['providers'] for r in rows]))}",
         f"- Cost: {money_text}"])
 
 
