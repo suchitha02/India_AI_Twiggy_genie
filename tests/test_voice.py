@@ -31,7 +31,7 @@ def test_the_voice_script_parses():
 def test_the_page_has_the_controls_hidden_until_the_script_checks_support():
     form = HTML[HTML.index('<form id="chat-form"'):HTML.index("</form>", HTML.index('<form id="chat-form"'))]
     assert form.index('id="voice-mic"') < form.index('type="submit"')  # next to Send
-    for id_ in ("voice-mic", "voice-lang-label", "voice-read-label", "voice-note"):
+    for id_ in ("voice-mic", "voice-settings", "voice-lang-label", "voice-read-label", "voice-note"):
         tag = HTML[HTML.index(f'id="{id_}"'):]
         assert tag[:tag.index(">")].rstrip().endswith("hidden"), id_
     # English and Hinglish are heard best with en-IN, the default; hi-IN is for Hindi in Devanagari.
@@ -52,10 +52,33 @@ def test_only_the_reply_text_is_read_aloud():
     assert JS.count("window.voice.speak(") == 1
 
 
+def test_the_input_row_is_text_box_mic_send_and_settings_are_a_closed_toggle_below():
+    form = HTML[HTML.index('<form id="chat-form"'):HTML.index("</form>", HTML.index('<form id="chat-form"'))]
+    assert form.index('id="chat-input"') < form.index('id="voice-mic"') < form.index('type="submit"')
+    assert "voice-lang" not in form and "voice-read" not in form  # not in the input row
+    settings = HTML[HTML.index('<details id="voice-settings"'):HTML.index("</details>")]
+    assert "<summary>Voice settings</summary>" in settings and " open" not in settings.split(">")[0]
+    assert 'id="voice-lang"' in settings and 'id="voice-read"' in settings
+    assert HTML.index("</form>") < HTML.index('<details id="voice-settings"')
+
+
+def test_nothing_is_written_on_first_load():
+    status = HTML[HTML.index('id="voice-status"'):]
+    assert status[status.index(">") + 1:].startswith("</p>")  # empty until the mic is pressed
+
+
+@needs_node
+def test_first_load_in_a_supported_browser_shows_no_message(run):
+    view = run["both"]
+    assert view["status"] == "" and view["note_hidden"] and view["note"] == ""
+    assert not view["settings_hidden"] and not view["settings_open"]
+
+
 @needs_node
 def test_unsupported_browser_hides_everything_with_a_note(run):
     view = run["unsupported"]
-    assert view["mic_hidden"] and view["lang_hidden"] and view["read_hidden"]
+    assert view["mic_hidden"] and view["lang_hidden"] and view["read_hidden"] and view["settings_hidden"]
+    assert view["status"] == ""
     assert not view["note_hidden"] and view["note"].startswith("Voice is not supported in this browser")
     assert view["spoken"] == 0
 
@@ -64,14 +87,16 @@ def test_unsupported_browser_hides_everything_with_a_note(run):
 def test_partly_supported_browsers_show_what_works(run):
     assert run["speak_only"]["mic_hidden"] and not run["speak_only"]["read_hidden"]
     assert run["speak_only"]["note"].startswith("Voice input is not supported")
+    assert not run["speak_only"]["settings_hidden"]  # read aloud still works
     assert not run["listen_only"]["mic_hidden"] and run["listen_only"]["read_hidden"]
-    assert run["listen_only"]["note"] == "Reading replies aloud is not supported in this browser."
+    assert run["listen_only"]["note_hidden"] and run["listen_only"]["note"] == ""  # nothing on first load
     assert run["both"]["note_hidden"] and not run["both"]["mic_hidden"] and not run["both"]["read_hidden"]
 
 
 @needs_node
 def test_the_transcript_shows_and_is_sent_after_a_pause(run):
-    assert run["listening"] == {"started": True, "lang": "hi-IN", "pressed": "true", "status": "Listening…"}
+    assert run["listening"] == {"started": True, "lang": "hi-IN", "pressed": "true", "status": "Listening…",
+                                "red": True}
     before = run["heard_before_pause"]
     assert before["input"] == "haan" and before["submitted"] == 0  # visible, not sent yet
     assert run["heard_after_pause"]["submitted"] == 1
@@ -113,7 +138,17 @@ def test_en_in_is_the_default_and_an_old_saved_hi_in_is_not_kept(run):
     assert run["saved_choice"] == {"voiceLanguage": "hi-IN"}
 
 
-def test_the_mic_is_a_line_icon_in_the_theme_colour_not_an_emoji():
+def test_the_mic_is_an_inline_svg_that_draws_without_css():
     button = HTML[HTML.index('id="voice-mic"'):HTML.index("</button>", HTML.index('id="voice-mic"'))]
-    assert "🎤" not in button and '<svg class="mic-icon"' in button and 'aria-hidden="true"' in button
-    assert 'aria-label="Speak your message"' in button  # the name screen readers hear
+    assert "🎤" not in button and "<img" not in button and "src=" not in button
+    svg = button[button.index("<svg"):button.index(">", button.index("<svg"))]
+    for attribute in ('width="22"', 'height="22"', 'fill="none"', 'stroke="currentColor"', 'aria-hidden="true"'):
+        assert attribute in svg, attribute
+    assert 'aria-label="Speak"' in button and 'title="' in button
+
+
+def test_listening_turns_the_button_red_and_the_icon_white():
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    rule = css[css.index(".chat-form .mic.listening {"):]
+    rule = rule[:rule.index("}")]
+    assert "background: var(--tomato)" in rule and "color: var(--white)" in rule  # the icon is currentColor

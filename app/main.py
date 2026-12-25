@@ -191,8 +191,9 @@ def health():
 
 STATIC = Path(__file__).parent / "static"
 # Only our own script and style files may run or load on the page: no inline scripts.
+# no-cache: the browser may keep a copy but asks us first, so a deploy shows at once.
 PAGE_HEADERS = {"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
-                "X-Content-Type-Options": "nosniff"}
+                "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache"}
 
 
 @app.get("/", include_in_schema=False)
@@ -201,6 +202,16 @@ def page():
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.middleware("http")
+async def fresh_static_files(request: Request, call_next):
+    """Without this, a browser may keep an old style.css or app.js after a deploy and show the new
+    page with old styles. no-cache makes it check first; an unchanged file costs a short 304 reply."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @app.get("/group/{code}", include_in_schema=False)

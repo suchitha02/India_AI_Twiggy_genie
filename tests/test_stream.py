@@ -123,7 +123,8 @@ def test_only_one_turn_at_a_time(base_url, headers, monkeypatch, path):
     assert busy.json()["code"] == "BUSY" and "still answering" in busy.json()["message"]
     # Exactly one turn ran: one user message in the history, not two.
     history = genie.conversations[(auth.user_id_for(headers["Authorization"]), "c1")].messages
-    assert [m["text"] for m in history if m["role"] == "user"] in (["one"], ["two"])
+    users = [m["text"] for m in history if m["role"] == "user"]
+    assert users in (["one [Reply in English.]"], ["two [Reply in English.]"])  # with code's language note
 
 
 def test_the_next_turn_works_once_the_first_is_done(base_url, headers, monkeypatch):

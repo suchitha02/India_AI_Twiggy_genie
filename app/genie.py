@@ -123,10 +123,135 @@ REVIEW_REPLY = "Here is your updated order preview."
 STALE_REPLY = "Your cart changed after that preview, so nothing was ordered."
 NO_REPLY = "OK, I have not placed the order. Your cart is unchanged: tell me what to change."
 
+# ---------- reply language: code decides it for each message, never the model ----------
+# Hindi words written in English letters. Words that are also ordinary English or dish names are
+# left out on purpose: do, to, par, main, mat, teen, char, ha, ki, ka, ke, garam, paneer, dahi,
+# and English money words (rupees, rs). Any Devanagari letter also counts as Hindi.
+HINDI_WORDS = {
+    "haan", "haa", "haanji", "nahi", "nahin", "kar", "karo", "kardo", "karna", "karde", "dijiye", "dena",
+    "chahiye", "chaiye", "chahte", "chahta", "chahti", "mujhe", "mera", "meri", "mere", "hum", "humein",
+    "hamein", "aap", "aapka", "aapki", "aapke", "tum", "ye", "yeh", "woh", "wo", "kya", "kyun", "kitna",
+    "kitne", "kitni", "kaun", "kaunsa", "kaunsi", "kab", "kahan", "kaisa", "kaise", "aur", "bhi", "lekin",
+    "magar", "sirf", "phir", "abhi", "jaldi", "accha", "achha", "acha", "theek", "thik", "hai", "hain",
+    "ho", "hoga", "hogi", "tha", "thi", "raha", "rahi", "rahe", "gaya", "gayi", "wala", "wali", "wale",
+    "se", "tak", "andar", "neeche", "kam", "zyada", "jyada", "bahut", "thoda", "thodi", "zara", "bina",
+    "saath", "liye", "wapas", "naya", "nayi", "sasta", "sasti", "mehenga", "kuch", "kuchh", "koi", "sab",
+    "sabse", "yaar", "bhai", "ji", "khana", "khaana", "khane", "teekha", "tikha", "teekhi", "meetha",
+    "meethi", "thanda", "thandi", "bhook", "bhookh", "lagi", "pyaaz", "lahsun", "doodh", "anda", "ande",
+    "moongphali", "shakahari", "mansahari", "rupaye", "rupaiye", "ghanta", "ghante", "minat",
+    "ek", "paanch", "chhe", "saat", "aath", "nau", "das"}
+DEVANAGARI_LETTER = re.compile("[\u0900-\u097f]")
+REPLY_IN = {"english": "Reply in English.",
+            "hinglish": "Reply in Hinglish: Roman-script Hindi mixed with English."}
+
+# Code-written replies in both languages. Reasons that come from the server (e.g. "contains
+# dairy", "above your saved budget") and the preview card stay in English inside them.
+TEXTS = {
+    "english": {
+        "preview": PREVIEW_REPLY,
+        "review": REVIEW_REPLY,
+        "stale": STALE_REPLY,
+        "stale_again": STALE_REPLY + " Here is the updated order: check it, then confirm.",
+        "no": NO_REPLY,
+        "of_what": "{what} of what? Tell me the dish or what you feel like.",
+        "one_more": "One more",
+        "two": "Two",
+        "failed": "Sorry, something went wrong on my side. Please try again.",
+        "that_dish": "that dish",
+        "over_limit": "Adding {name} would make it Rs {total}, above {limit}. "
+                      "If you want to spend more, tell me a new limit.",
+        "over_limit_cart": "Your cart already has {items}, Rs {cart_total}. Adding {name} would make it "
+                           "Rs {total}, above {limit}. "
+                           'Say "clear my cart" to start fresh, or tell me a new limit if you want to spend more.',
+        "add_refused": "I could not add {name}: {why}",
+        "preview_refused": "I could not prepare the order preview: {why}",
+        "checks_failed": "I could not prepare the order preview. These safety checks failed:",
+        "new_limit": "If you want to spend more, tell me a new limit.",
+        "what_to_change": "Tell me what to change.",
+        "other_restaurant": "Your cart already has dishes{where}, and one order can only come from one "
+                            "restaurant, so I have kept your cart as it is. To swap to {name}{source}, "
+                            'say "clear my cart and add {name}".',
+        "from": " from {restaurant}",
+        "some_options": "Here are some options.",
+        "offer_options": "Would you like me to show you some options?",
+        "not_caught": "Sorry, I did not catch that. Could you say it again?",
+        "nothing_for": "Nothing matched your search for {searched}. ",
+        "nothing": "Nothing matched your search. ",
+        "try_cuisine": "Would you like to try a different cuisine?",
+        "searched_nothing": "I searched for {searched} but found nothing that matched. ",
+        "few_tries": "I could not find a match in a few tries. ",
+        "try_cuisine_budget": "Would you like to try a different cuisine or budget?",
+        "usual": "Your usual: {dish} from {restaurant}?",
+        "usual_skipped": "Your usual, {dish} from {restaurant}, can't be ordered right now: {why}.",
+        "usual_none": "You have no past orders yet, so I don't know your usual.",
+        "ideas": "Here are some ideas.",
+        "nothing_open": "Nothing open fits your profile right now. Tell me what you feel like and I will search.",
+        "city_closed": "All restaurants in {city} are closed right now. The first ones open at {opens_at} "
+                       "{day}, in about {wait}. Ask me again then and I will find you something.",
+        "place_failed": "I could not place the order: {why} Shall I preview it again?",
+        "confirm_again": "This order is Rs {total}, {why}. Please check it once more.",
+        "placed": "Order {order_id} placed. Total Rs {total}. About {eta} minutes.",
+    },
+    "hinglish": {
+        "preview": "Ye raha aapka order preview.",
+        "review": "Ye raha aapka updated order preview.",
+        "stale": "Us preview ke baad aapka cart badal gaya, isliye kuch order nahi hua.",
+        "stale_again": "Us preview ke baad aapka cart badal gaya, isliye kuch order nahi hua. "
+                       "Ye raha updated order: check karke confirm kijiye.",
+        "no": "Theek hai, order place nahi kiya. Aapka cart waisa hi hai: bataiye kya badalna hai.",
+        "of_what": "{what} kya? Dish ka naam bataiye, ya kya khane ka mann hai.",
+        "one_more": "Ek aur",
+        "two": "Do",
+        "failed": "Sorry, mere side se kuch gadbad ho gayi. Please dobara try kijiye.",
+        "that_dish": "wo dish",
+        "over_limit": "{name} add karne se total Rs {total} ho jayega, jo {limit} se zyada hai. "
+                      "Zyada kharch karna ho to naya limit bataiye.",
+        "over_limit_cart": "Aapke cart mein pehle se {items} hai, Rs {cart_total}. {name} add karne se total "
+                           "Rs {total} ho jayega, jo {limit} se zyada hai. "
+                           'Naye sire se shuru karne ke liye "clear my cart" boliye, ya zyada kharch karna ho to '
+                           "naya limit bataiye.",
+        "add_refused": "{name} add nahi ho paya: {why}",
+        "preview_refused": "Order preview nahi ban paya: {why}",
+        "checks_failed": "Order preview nahi ban paya. Ye safety checks fail hue:",
+        "new_limit": "Zyada kharch karna ho to naya limit bataiye.",
+        "what_to_change": "Bataiye kya badalna hai.",
+        "other_restaurant": "Aapke cart mein pehle se dishes hain{where}, aur ek order sirf ek restaurant se "
+                            "ho sakta hai, isliye cart waisa hi rakha hai. {name}{source} lena ho to boliye "
+                            '"clear my cart and add {name}".',
+        "from": " ({restaurant})",
+        "some_options": "Ye rahe kuch options.",
+        "offer_options": "Kya main aapko kuch options dikhaun?",
+        "not_caught": "Sorry, samajh nahi aaya. Ek baar phir boliye?",
+        "nothing_for": "{searched} ke liye kuch match nahi hua. ",
+        "nothing": "Aapki search mein kuch match nahi hua. ",
+        "try_cuisine": "Kya koi aur cuisine try karein?",
+        "searched_nothing": "Maine {searched} search kiya, par kuch match nahi hua. ",
+        "few_tries": "Kuch koshishon mein koi match nahi mila. ",
+        "try_cuisine_budget": "Kya koi aur cuisine ya budget try karein?",
+        "usual": "Aapka usual: {restaurant} se {dish}?",
+        "usual_skipped": "Aapka usual, {restaurant} se {dish}, abhi order nahi ho sakta: {why}.",
+        "usual_none": "Aapka abhi tak koi past order nahi hai, isliye aapka usual pata nahi.",
+        "ideas": "Ye rahe kuch ideas.",
+        "nothing_open": "Abhi koi khula restaurant aapki profile ke hisaab se nahi mila. "
+                        "Bataiye kya khana hai, phir search karte hain.",
+        "city_closed": "{city} mein abhi sab restaurants band hain. Pehle wale {day} {opens_at} baje "
+                       "khulenge, lagbhag {wait} mein. Tab phir poochiye, kuch dhoondh denge.",
+        "place_failed": "Order place nahi ho paya: {why} Kya main preview dobara dikhaun?",
+        "confirm_again": "Ye order Rs {total} ka hai, {why}. Please ek baar aur check kijiye.",
+        "placed": "Order {order_id} place ho gaya. Total Rs {total}. Lagbhag {eta} minute.",
+    },
+}
+
+
+def say(language: str, key: str, **fields) -> str:
+    """A code-written reply in the language code chose for this message."""
+    return TEXTS[language][key].format(**fields)
+
 SYSTEM = """You are Genie, a food ordering assistant for Twiggy in India. Prices are in rupees.
 Use the tools to search, read menus, fill the cart and call preview_order.
-- Users may write Hinglish (Hindi in English letters, mixed with English). Understand it and
-  reply in the same mix of Hindi and English the user writes. Tool arguments stay in English.
+- Users may write Hinglish (Hindi in English letters, mixed with English). Understand it.
+  Each user message ends with a note in brackets saying which language to reply in: always
+  follow that note. Tool arguments stay in English.
   Hindi numbers: ek 1, do 2, teen 3, char 4, paanch 5, chhe 6, saat 7, aath 8, nau 9, das 10.
   "300 se kam", "300 ke andar" and "300 tak" are a price limit of 300. "shakahari" means veg.
   Hindi foods for allergies: moongphali is peanut; doodh, dahi, paneer, ghee, makhan, malai are
@@ -188,6 +313,7 @@ class Conversation:
     stated_limit: int | None = None  # the latest price limit the user said in this chat
     last_search: list = field(default_factory=list)  # dish ids of the latest search, in its order
     quantity: int = 1  # how many the current request asks for; a picked option is added this many times
+    language: str = "english"  # the reply language code chose for the latest message (see reply_language)
 
 
 # Keyed by (user_id, conversation_id): a user can only ever reach their own conversations.
@@ -274,6 +400,19 @@ def is_no(text: str) -> bool:
     return _words(text) in NO
 
 
+def reply_language(text: str) -> str | None:
+    """Hinglish if the message has a Hindi word (or any Devanagari), English if it has other words,
+    and None when it has no clear signal ("yes", "no", "1", "the second one", a number): then the
+    language of the previous message is kept."""
+    words = _words(text).split()
+    if DEVANAGARI_LETTER.search(text) or any(word in HINDI_WORDS for word in words):
+        return "hinglish"
+    other = [word for word in words if word not in ("rs", "inr")]  # "Rs 250" is only an amount
+    if is_yes(text) or is_no(text) or pick_number(text) or not re.search(r"[a-z]", " ".join(other)):
+        return None
+    return "english"
+
+
 def pick_number(text: str) -> int | None:
     """1, 2 or 3 if the WHOLE message picks an option ("the second one", "2", "option 2")."""
     match = PICK.fullmatch(_words(text))
@@ -329,19 +468,19 @@ def _with_limit(convo: "Conversation", tool: str, args: dict) -> dict:
     return args
 
 
-def quantity_only(text: str) -> str | None:
+def quantity_only(text: str, language: str = "english") -> str | None:
     """If the WHOLE message only changes a quantity ("make it two", "double it", "one more"),
     the question to ask when the cart is empty. Otherwise None."""
     match = QUANTITY_ONLY.fullmatch(_words(text))
     if not match:
         return None
     if match.group("more"):
-        what = "One more"
+        what = say(language, "one_more")
     elif (number := match.group("n") or match.group("hindi")) and number != "double":
         what = str(DEVANAGARI_NUMBERS[number]) if number in DEVANAGARI_NUMBERS else number.capitalize()
     else:
-        what = "Two"  # "double it"
-    return f"{what} of what? Tell me the dish or what you feel like."
+        what = say(language, "two")  # "double it"
+    return say(language, "of_what", what=what)
 
 
 def asks_to_clear(text: str) -> bool:
@@ -481,6 +620,7 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
     options_shown, convo.options = convo.options, None
     start = len(convo.messages)
     trace = Trace(on_tool)
+    convo.language = reply_language(text) or convo.language  # no clear signal: keep the last one
     if (limit := stated_limit(text)) is not None:
         convo.stated_limit = limit  # the latest number said replaces the last, higher or lower
     _remember_quantity(convo, text, bool(options_shown or preview_shown))
@@ -489,8 +629,9 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
             if preview_shown and is_yes(text):
                 return await _confirm(client, convo, preview_shown, text, trace)
             if preview_shown and is_no(text):  # code answers: nothing is placed, the cart stays
-                convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": NO_REPLY}]
-                return _finish(convo, NO_REPLY, None, None, trace)
+                reply = say(convo.language, "no")
+                convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": reply}]
+                return _finish(convo, reply, None, None, trace)
             if asks_for_suggestions(text):  # code answers: time of day, weather, the user's filters
                 return await _suggestions(convo, token, text, trace)
             if asks_for_usual(text):  # code answers from past orders
@@ -504,11 +645,11 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
                 dish = options_shown[number - 1]
                 ok, refusal = await _add_pick(client, dish, trace, convo)
                 if not ok:  # code explains the refusal; the model is not asked
-                    reply = await _refused_add_reply(client, dish, refusal, trace)
+                    reply = await _refused_add_reply(client, dish, refusal, trace, convo.language)
                     convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": reply}]
                     return _finish(convo, reply, None, None, trace)
                 text, picked = _pick_note(text, dish, number)
-            elif question := quantity_only(text):
+            elif question := quantity_only(text, convo.language):
                 # "make it two" with nothing named: if the cart is empty there is nothing to change,
                 # so code asks one question. The cart is read once (it may have changed elsewhere).
                 ok, cart = await call_tool(client, "view_cart", {})
@@ -519,7 +660,7 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
             return await _run_model(client, convo, text, trace, model, start, picked, may_clear)
     except Exception:  # anything unexpected, including errors raised inside the MCP client
         log.exception("Genie turn failed")
-        return _failed(convo, start, "Sorry, something went wrong on my side. Please try again.", trace)
+        return _failed(convo, start, say(convo.language, "failed"), trace)
 
 
 async def confirm(user_id: int, token: str, conversation_id: str, preview_number: int,
@@ -541,7 +682,7 @@ async def review(user_id: int, token: str, conversation_id: str, on_tool=None) -
     trace = Trace(on_tool)
     async with mcp_client(token) as client:
         preview, refused = await _code_preview(client, convo, trace)
-    reply = REVIEW_REPLY if preview else refused
+    reply = say(convo.language, "review") if preview else refused
     convo.messages += [{"role": "user", "text": "Review updated order"}, {"role": "model", "text": reply}]
     return _finish(convo, reply, preview, None, trace)
 
@@ -552,7 +693,7 @@ async def _code_preview(client, convo: "Conversation", trace: list) -> tuple[dic
     args = _with_limit(convo, "preview_order", {})
     ok, result = await call_tool(client, "preview_order", args)
     trace.append({"tool": "preview_order", "args": args, "ok": ok, "result": result, "by": "code"})
-    return (result, None) if ok else (None, _refused_preview_reply(result["error"]))
+    return (result, None) if ok else (None, _refused_preview_reply(result["error"], convo.language))
 
 
 async def _add_pick(client, dish: dict, trace: list, convo: "Conversation") -> tuple[bool, dict]:
@@ -573,53 +714,52 @@ def _pick_note(text: str, dish: dict, number: int) -> tuple[str, str]:
             "to the cart: do not add it again. Call preview_order.]"), dish["id"]
 
 
-async def _refused_add_reply(client, dish: dict | None, error: dict, trace: list) -> str:
+async def _refused_add_reply(client, dish: dict | None, error: dict, trace: list,
+                             language: str = "english") -> str:
     """Code, not the model, explains a refused add_to_cart, from the refusal itself."""
-    name = dish["name"] if dish else "that dish"
+    name = dish["name"] if dish else say(language, "that_dish")
     if error.get("code") == "OTHER_RESTAURANT":
-        return await _other_restaurant_reply(client, dish, trace)
+        return await _other_restaurant_reply(client, dish, trace, language)
     if error.get("code") == "OVER_LIMIT":
         limit = error.get("limit_text") or f"your limit of Rs {error['limit']}"
-        too_much = f"would make it Rs {error['total']}, above {limit}."
         ok, cart = await call_tool(client, "view_cart", {})
         trace.append({"tool": "view_cart", "args": {}, "ok": ok, "result": cart, "by": "code"})
         if ok and cart["lines"]:
             items = ", ".join(f"{line['quantity']} x {line['name']}" for line in cart["lines"])
-            return (f"Your cart already has {items}, Rs {cart['total']}. Adding {name} {too_much} "
-                    'Say "clear my cart" to start fresh, or tell me a new limit if you want to spend more.')
-        return f"Adding {name} {too_much} If you want to spend more, tell me a new limit."
-    return f"I could not add {name}: {remove_dish_ids(error.get('message') or 'it was refused.')}"
+            return say(language, "over_limit_cart", items=items, cart_total=cart["total"], name=name,
+                       total=error["total"], limit=limit)
+        return say(language, "over_limit", name=name, total=error["total"], limit=limit)
+    return say(language, "add_refused", name=name, why=remove_dish_ids(error.get("message") or "it was refused."))
 
 
-def _refused_preview_reply(error: dict) -> str:
+def _refused_preview_reply(error: dict, language: str = "english") -> str:
     """Code, not the model, explains a refused preview, from the receipt's failing checks."""
     failed = [item for item in error.get("safety_checks", []) if item["status"] == "fail"]
     if not failed:  # refused before the receipt, e.g. an empty cart
-        return f"I could not prepare the order preview: {remove_dish_ids(error.get('message') or 'it was refused.')}"
-    lines = ["I could not prepare the order preview. These safety checks failed:"]
-    lines += [f"- {receipt_line(item)}" for item in failed]
+        return say(language, "preview_refused", why=remove_dish_ids(error.get("message") or "it was refused."))
+    lines = [say(language, "checks_failed")]
+    lines += [f"- {receipt_line(item)}" for item in failed]  # the checks' own words, from the server
     if any(item["check"] == "limit" for item in failed):
-        lines.append("If you want to spend more, tell me a new limit.")  # only the user raises it
-    lines.append("Tell me what to change.")
+        lines.append(say(language, "new_limit"))  # only the user raises it
+    lines.append(say(language, "what_to_change"))
     return "\n".join(lines)
 
 
-async def _other_restaurant_reply(client, dish: dict | None, trace: list) -> str:
+async def _other_restaurant_reply(client, dish: dict | None, trace: list, language: str = "english") -> str:
     """The cart holds another restaurant's dishes. We keep the cart and say how to swap."""
     ok, cart = await call_tool(client, "view_cart", {})
     trace.append({"tool": "view_cart", "args": {}, "ok": ok, "result": cart, "by": "code"})
-    where = f" from {cart['restaurant_name']}" if ok and cart["restaurant_name"] else ""
-    name = dish["name"] if dish else "that dish"
-    source = f" from {dish['restaurant_name']}" if dish else ""
-    return (f"Your cart already has dishes{where}, and one order can only come from one restaurant, "
-            f"so I have kept your cart as it is. To swap to {name}{source}, "
-            f'say "clear my cart and add {name}".')
+    where = say(language, "from", restaurant=cart["restaurant_name"]) if ok and cart["restaurant_name"] else ""
+    name = dish["name"] if dish else say(language, "that_dish")
+    source = say(language, "from", restaurant=dish["restaurant_name"]) if dish else ""
+    return say(language, "other_restaurant", where=where, name=name, source=source)
 
 
 async def _run_model(client, convo: Conversation, text: str, trace: list, model, start: int,
                      picked: str | None = None, may_clear: bool = False) -> dict:
     """The tool loop: ask the model, run the tools it asks for, repeat until it answers."""
-    convo.messages.append({"role": "user", "text": text})
+    # The last thing the model reads from the user: which language to answer in, decided by code.
+    convo.messages.append({"role": "user", "text": f"{text} [{REPLY_IN[convo.language]}]"})
     tools = [t for t in (await client.list_tools()).tools if t.name not in HIDDEN_TOOLS]
     tools.append(SHOW_OPTIONS)
     allowed = {t.name for t in tools}
@@ -636,7 +776,7 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
         convo.messages.append(reply)
         if not reply["tool_calls"] and preview:
             # Code writes the whole reply, so the model cannot add made-up details (a "Preview ID").
-            reply["text"], reply["raw"] = PREVIEW_REPLY, None
+            reply["text"], reply["raw"] = say(convo.language, "preview"), None
             return _finish(convo, reply["text"], preview, None, trace)
         if not reply["tool_calls"]:
             said = reply["text"]
@@ -647,9 +787,8 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
                 # The model said it shows dishes but did not: code shows them, or says none matched.
                 return _promised_options(convo, reply, trace)
             if not reply["text"]:
-                reply["text"] = ("Here are some options." if options else
-                                 "Would you like me to show you some options?" if said.strip() else
-                                 "Sorry, I did not catch that. Could you say it again?")  # empty reply
+                reply["text"] = say(convo.language, "some_options" if options else
+                                    "offer_options" if said.strip() else "not_caught")  # empty reply
             return _finish(convo, reply["text"], preview, options, trace)
 
         for call in reply["tool_calls"]:
@@ -688,16 +827,16 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             convo.messages.append({"role": "tool", "name": call["name"],
                                    "result": _for_model(call["name"], result)})
         if city_closed:  # every call above got its result; code writes the reply, not the model
-            text = _city_closed_reply(city_closed)
+            text = _city_closed_reply(city_closed, convo.language)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
         if refused_add:  # every call above got its result; now code writes the reply
             dish = convo.found.get(refused_add[0])  # None if it never came from a search
-            text = await _refused_add_reply(client, dish, refused_add[1], trace)
+            text = await _refused_add_reply(client, dish, refused_add[1], trace, convo.language)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
         if refused_preview:  # the same: code explains it from the failing safety checks
-            text = _refused_preview_reply(refused_preview)
+            text = _refused_preview_reply(refused_preview, convo.language)
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
     return _out_of_steps(convo, trace, preview, options)
@@ -722,8 +861,8 @@ def _promised_options(convo: Conversation, reply: dict, trace: list) -> dict:
             break
     if not picks:
         searched = _searched(trace)
-        text = (f"Nothing matched your search for {searched}. " if searched else "Nothing matched your search. ")
-        text += "Would you like to try a different cuisine?"
+        text = say(convo.language, "nothing_for", searched=searched) if searched else say(convo.language, "nothing")
+        text += say(convo.language, "try_cuisine")
         reply["text"], reply["raw"] = text, None
         return _finish(convo, text, None, None, trace)
     trace.append({"tool": "show_options", "args": {"dish_ids": [d["id"] for d in picks]}, "ok": True,
@@ -737,14 +876,14 @@ def _out_of_steps(convo: Conversation, trace: list, preview: dict | None, option
     """The model used all its steps without answering. Code answers instead of an error:
     the options or preview this turn made, if any; otherwise what was searched and an offer."""
     if preview:
-        text = PREVIEW_REPLY
+        text = say(convo.language, "preview")
     elif options:
-        text = "Here are some options."
+        text = say(convo.language, "some_options")
     else:
         searched = _searched(trace)
-        text = (f"I searched for {searched} but found nothing that matched. " if searched else
-                "I could not find a match in a few tries. ")
-        text += "Would you like to try a different cuisine or budget?"
+        text = (say(convo.language, "searched_nothing", searched=searched) if searched else
+                say(convo.language, "few_tries"))
+        text += say(convo.language, "try_cuisine_budget")
     convo.messages.append({"role": "model", "text": text})
     return _finish(convo, text, preview, options, trace)
 
@@ -787,16 +926,16 @@ async def _usual(convo: Conversation, token: str, text: str, trace: "Trace") -> 
     if dish:
         convo.found[dish["id"]] = dish | {"exclude_allergens": []}  # a pick is added like any option
         options = [convo.found[dish["id"]] | {"quantity": convo.quantity}]
-        reply = f"Your usual: {dish['name']} from {dish['restaurant_name']}?"
+        reply = say(convo.language, "usual", dish=dish["name"], restaurant=dish["restaurant_name"])
         convo.messages += [{"role": "user", "text": text},
                            {"role": "model", "text": f"{reply}\n{format_options(options)}"}]
         return _finish(convo, reply, None, options, trace)
     if found["skipped"]:
         first = found["skipped"][0]
-        before = (f"Your usual, {first['name']} from {first['restaurant_name']}, can't be ordered right now: "
-                  f"{remove_dish_ids(first['why'])}.")
+        before = say(convo.language, "usual_skipped", dish=first["name"], restaurant=first["restaurant_name"],
+                     why=remove_dish_ids(first["why"]))
     else:
-        before = "You have no past orders yet, so I don't know your usual."
+        before = say(convo.language, "usual_none")
     return await _suggestions(convo, token, text, trace, before)
 
 
@@ -814,21 +953,19 @@ async def _suggestions(convo: Conversation, token: str, text: str, trace: "Trace
         convo.found[dish["id"]] = dish | {"exclude_allergens": []}  # a pick is added like any option
         options.append(convo.found[dish["id"]] | {"quantity": convo.quantity})
     if options:
-        reply = f"{before} {found['reason']} Here are some ideas.".strip()
+        reply = f"{before} {found['reason']} {say(convo.language, 'ideas')}".strip()
         said = f"{reply}\n{format_options(options)}"  # the model sees the list next turn
     else:
-        reply = said = (f"{before} {found['reason']} Nothing open fits your profile right now. "
-                        "Tell me what you feel like and I will search.").strip()
+        reply = said = f"{before} {found['reason']} {say(convo.language, 'nothing_open')}".strip()
     convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": said}]
     return _finish(convo, reply, None, options or None, trace)
 
 
-def _city_closed_reply(closed: dict) -> str:
+def _city_closed_reply(closed: dict, language: str = "english") -> str:
     hours, minutes = divmod(closed["opens_in_minutes"], 60)
     wait = " ".join(part for part in (f"{hours} h" if hours else "", f"{minutes} min" if minutes else "") if part)
-    return (f"All restaurants in {closed['city']} are closed right now. The first ones open at "
-            f"{closed['opens_at']} {closed['day']}, in about {wait}. "
-            "Ask me again then and I will find you something.")
+    return say(language, "city_closed", city=closed["city"], opens_at=closed["opens_at"], day=closed["day"],
+               wait=wait)
 
 
 def _for_model(tool: str, result: dict) -> dict:
@@ -891,17 +1028,16 @@ async def _confirm(client, convo: Conversation, preview: dict, text: str, trace:
     if not ok and result["error"].get("code") == "CART_CHANGED":
         # The yes was for an old cart. Nothing is ordered; code shows the cart as it is now.
         show_again, refused = await _code_preview(client, convo, trace)
-        reply = f"{STALE_REPLY} Here is the updated order: check it, then confirm." if show_again \
-            else f"{STALE_REPLY}\n{refused}"
+        reply = say(convo.language, "stale_again") if show_again else f"{say(convo.language, 'stale')}\n{refused}"
     elif not ok:
-        reply = f"I could not place the order: {result['error'].get('message')} Shall I preview it again?"
+        reply = say(convo.language, "place_failed", why=result["error"].get("message"))
     elif result["status"] == "confirm_again":
         # Show the same preview again, now carrying the new id the server gave for the second yes.
         show_again = preview | {"confirmation_id": result["confirmation_id"]}
-        reply = f"This order is Rs {result['total']}, {result['why']}. Please check it once more."
+        reply = say(convo.language, "confirm_again", total=result["total"], why=result["why"])
     else:
-        reply = (f"Order {result['order_id']} placed. Total Rs {result['total']}. "
-                 f"About {result['eta_minutes']} minutes.")
+        reply = say(convo.language, "placed", order_id=result["order_id"], total=result["total"],
+                    eta=result["eta_minutes"])
     # Tell the model what happened, so the next turn makes sense to it.
     convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": reply}]
     answer = _finish(convo, reply, show_again, None, trace)

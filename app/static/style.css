@@ -376,18 +376,19 @@ p { margin: 0 0 0.75rem; }
 .chat-form input { flex: 1; margin: 0; min-width: 0; }
 .chat-form input:disabled { background: var(--cream); }
 .chat-form .mic { min-width: 44px; min-height: 44px; padding: 0.3rem 0.6rem; display: inline-flex;
-  align-items: center; justify-content: center; }
-/* A line drawing in the button's text colour: brown, white while listening. */
-.mic-icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2;
-  stroke-linecap: round; stroke-linejoin: round; }
-.chat-form .mic.listening { background: var(--tomato); color: var(--white); }
-.voice-controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem;
-  font-size: 0.9rem; color: var(--brown-soft); }
-.voice-controls label { display: inline-flex; align-items: center; margin: 0; font-weight: 600; }
-.voice-controls select { margin: 0 0 0 0.3rem; padding: 0.2rem 0.4rem; }
-.voice-read input { width: auto; margin: 0 0.3rem 0 0; }
+  align-items: center; justify-content: center; flex: none; }
+.mic-icon { width: 22px; height: 22px; flex: none; }  /* stroke and colour are set on the SVG */
+.chat-form .mic.listening { background: var(--tomato); border-color: var(--tomato-dark); color: var(--white); }
+/* Status shows only after the mic is pressed; empty, it takes no space. */
+.voice-status { margin: 0.4rem 0 0; font-size: 0.9rem; font-weight: 600; color: var(--brown); }
 .voice-status:empty { display: none; }
-.voice-status { font-weight: 600; color: var(--brown); }
+.voice-settings { margin-top: 0.5rem; font-size: 0.9rem; color: var(--brown-soft); }
+.voice-settings summary { cursor: pointer; font-weight: 600; width: fit-content; }
+.voice-controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.4rem; }
+.voice-controls label { display: inline-flex; align-items: center; margin: 0; font-weight: 600; }
+.voice-controls select { width: auto; min-height: 0; margin: 0 0 0 0.4rem; padding: 0.2rem 0.4rem;
+  font-size: 0.9rem; }
+.voice-read input { width: auto; margin: 0 0.3rem 0 0; }
 .voice-note { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--brown-soft); }
 
 .secondary {

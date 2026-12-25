@@ -62,11 +62,11 @@ def test_haan_with_a_change_places_nothing():
     assert service.order_history(who[0]) == []
 
 
-def test_nahi_to_a_preview_places_nothing_and_code_answers_in_english():
+def test_nahi_to_a_preview_places_nothing_and_code_answers_in_hinglish():
     who = new_user()
     chat(who, "ek D0001", Script(ADD_AND_PREVIEW, says("Ready.")))
     result = chat(who, "nahi", Script())  # the model is not asked
-    assert result["reply"] == genie.NO_REPLY and not result["awaiting_yes"]
+    assert result["reply"] == genie.say("hinglish", "no") and not result["awaiting_yes"]
     assert service.order_history(who[0]) == [] and service.view_cart(who[0])["lines"]
     chat(who, "haan", Script(says("Kya order karna hai?")))  # the old preview no longer waits
     assert service.order_history(who[0]) == []
@@ -108,7 +108,7 @@ def test_not_quantity_only(text):
 def test_do_kar_do_with_an_empty_cart_gets_the_code_question():
     who = new_user()
     result = chat(who, "do kar do", Script())  # the model is not asked
-    assert result["reply"] == "Do of what? Tell me the dish or what you feel like."
+    assert result["reply"] == "Do kya? Dish ka naam bataiye, ya kya khane ka mann hai."
 
 
 # ---------- limits ----------
@@ -177,7 +177,8 @@ def test_shakahari_in_a_search_cuisine_is_ignored():
 # ---------- the model is told ----------
 
 def test_the_prompt_asks_for_hinglish_replies_and_maps_hindi_words():
-    assert "Hinglish" in genie.SYSTEM and "reply in the same mix" in genie.SYSTEM
+    assert "Hinglish" in genie.SYSTEM and "reply in the same mix" not in genie.SYSTEM  # code decides
+    assert "which language to reply in" in genie.SYSTEM
     assert "moongphali is peanut" in genie.SYSTEM and "300 se kam" in genie.SYSTEM
 
 

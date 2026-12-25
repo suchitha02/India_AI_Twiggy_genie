@@ -45,7 +45,7 @@ def test_the_profile_budget_passed_by_the_model_is_dropped():
     assert sent(result, "add_to_cart") == [{"dish_id": dish["id"], "quantity": 2}]
     assert sent(result, "preview_order") == [{}]
     assert all(entry["ok"] for entry in result["tool_calls"])
-    assert result["reply"].startswith(genie.PREVIEW_REPLY)
+    assert result["reply"] == genie.say("hinglish", "preview")  # the user wrote Hinglish
     assert genie.conversations[(who[0], "c1")].pending["total"] > 500
     assert service.view_cart(who[0])["max_total"] is None
 

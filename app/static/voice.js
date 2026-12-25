@@ -20,9 +20,10 @@ function voiceSupport(win) {
   };
 }
 
+// The only message on first load: voice input does not work here (e.g. Firefox), so the mic is hidden.
+// Without read-aloud support the checkbox is simply hidden; other messages wait for a mic press.
 function voiceNote(support) {
-  if (support.listen && support.speak) return "";
-  if (support.listen) return "Reading replies aloud is not supported in this browser.";
+  if (support.listen) return "";
   if (support.speak) return "Voice input is not supported in this browser. Try Chrome or Edge.";
   return "Voice is not supported in this browser. Try Chrome or Edge, or type instead.";
 }
@@ -39,6 +40,7 @@ function setupVoice(win, doc) {
   mic.hidden = !support.listen;
   el("voice-lang-label").hidden = !support.listen;
   el("voice-read-label").hidden = !support.speak;
+  el("voice-settings").hidden = !support.listen && !support.speak;  // closed until the user opens it
   // A new key: under the old "voiceLang", hi-IN meant Hinglish too, so everyone starts again on en-IN.
   if (store && store.getItem("voiceLanguage")) lang.value = store.getItem("voiceLanguage");
   read.checked = Boolean(store && store.getItem("voiceRead") === "on");

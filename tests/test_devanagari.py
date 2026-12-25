@@ -64,7 +64,7 @@ def test_nahin_in_devanagari_places_nothing():
     who = new_user()
     chat(who, "ek D0001", Script(ADD_AND_PREVIEW, says("Ready.")))
     result = chat(who, "नहीं", Script())  # the model is not asked
-    assert result["reply"] == genie.NO_REPLY and not result["awaiting_yes"]
+    assert result["reply"] == genie.say("hinglish", "no") and not result["awaiting_yes"]
     assert service.order_history(who[0]) == []
 
 

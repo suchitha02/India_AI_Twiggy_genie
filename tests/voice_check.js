@@ -18,7 +18,7 @@ function element() {
 
 function page() {
   const ids = ["voice-mic", "voice-lang", "voice-read", "chat-input", "chat-form", "voice-status", "voice-note",
-               "voice-lang-label", "voice-read-label"];
+               "voice-lang-label", "voice-read-label", "voice-settings"];
   const els = {};
   for (const id of ids) { els[id] = element(); els[id].classList.owner = els[id]; }
   els["voice-lang"].value = "en-IN";
@@ -53,6 +53,7 @@ function view(els) {
   return {
     mic_hidden: els["voice-mic"].hidden, lang_hidden: els["voice-lang-label"].hidden,
     read_hidden: els["voice-read-label"].hidden, note_hidden: els["voice-note"].hidden,
+    settings_hidden: els["voice-settings"].hidden, settings_open: Boolean(els["voice-settings"].open),
     note: els["voice-note"].textContent, status: els["voice-status"].textContent,
     input: els["chat-input"].value, submitted: els["chat-form"].submitted,
   };
@@ -84,7 +85,7 @@ for (const [name, options] of Object.entries({
   els["voice-mic"].fire("click");
   const r = b.made[0];
   out.listening = { started: r.started, lang: r.lang, pressed: els["voice-mic"].attrs["aria-pressed"],
-                    status: els["voice-status"].textContent };
+                    status: els["voice-status"].textContent, red: els["voice-mic"].classes.has("listening") };
   heard(r, "haan");
   out.heard_before_pause = view(els);
   b.runTimers();

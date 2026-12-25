@@ -31,7 +31,9 @@ def test_profile_on_the_left_chat_on_the_right_cart_under_the_chat():
 
 
 def test_the_profile_card_is_always_open():
-    assert "<details" not in HTML  # no collapsible profile panel
+    home = HTML[HTML.index('<section id="home"'):]
+    left = home[:home.index('class="card chat"')]  # the profile and chat-allergy cards
+    assert "<details" not in left  # no collapsible profile panel (Voice settings is in the chat card)
     assert "profile-panel" not in JS and "profile-panel" not in CSS
 
 
