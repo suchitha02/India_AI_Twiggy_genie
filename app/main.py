@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import auth, genie, rules, service
+from . import auth, genie, rules, service, weather
 from .db import Restaurant, session
 from .mcp_server import mcp
 from .rules import Refused
@@ -38,7 +38,8 @@ async def lifespan(_app):
 
 app = FastAPI(title="Twiggy Commerce API", lifespan=lifespan)
 
-STATUS = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "EMAIL_TAKEN": 409}
+STATUS = {"NOT_FOUND": 404, "BAD_LOGIN": 401, "EMAIL_TAKEN": 409,
+          "GROUP_NOT_FOUND": 404, "GROUP_EXPIRED": 410, "NOT_A_GUEST": 403, "GROUP_FULL": 409}
 TRACK_TICK = 1.0  # seconds between reads of a tracked order's status
 KEEP_ALIVE = 15.0  # seconds of quiet before the tracking stream sends a comment line
 
@@ -91,6 +92,21 @@ def rate_limit(request: Request):
     while hits and hits[0] < time.time() - 60:
         hits.popleft()
     if len(hits) >= 60:
+        raise HTTPException(429, "Too many requests, wait a minute")
+    hits.append(time.time())
+
+
+# Group routes reachable without an account have their own, larger per-address limit (guests
+# poll the shared list), so guessing codes is slow and the sign-up limit is not used up.
+group_recent: dict[str, deque] = defaultdict(deque)
+GROUP_LIMIT = 120  # requests a minute per address
+
+
+def group_rate_limit(request: Request):
+    hits = group_recent[client_ip(request)]
+    while hits and hits[0] < time.time() - 60:
+        hits.popleft()
+    if len(hits) >= GROUP_LIMIT:
         raise HTTPException(429, "Too many requests, wait a minute")
     hits.append(time.time())
 
@@ -187,6 +203,12 @@ def page():
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
+@app.get("/group/{code}", include_in_schema=False)
+def group_page(code: str):
+    """The guest page. It reads the code from the address; the API checks it."""
+    return FileResponse(STATIC / "group.html", headers=PAGE_HEADERS)
+
+
 @app.get("/api/options")
 def options():
     """The choices for the sign-up and profile forms, from the same lists the server checks."""
@@ -217,6 +239,81 @@ def log_in(body: Login):
 def log_out(user=Depends(current_user), authorization: str = Header()):
     auth.logout(authorization)
     return {"ok": True}
+
+
+@app.get("/api/suggestions")
+async def suggestions(max_price: int | None = None, warm: bool = False, user=Depends(current_user)):
+    """Up to three dishes for the time of day and, if Open-Meteo answers, the weather. Only from
+    open restaurants, filtered like search (diet, allergies, the stated limit). Not an MCP tool."""
+    city = (await run_in_threadpool(service.get_profile, user))["city"]
+    now = await weather.condition(city)  # None if unknown: the weather is skipped
+    return await run_in_threadpool(service.suggest, user, now, max_price, warm)
+
+
+@app.get("/api/usual")
+def usual_dish(max_price: int | None = None, user=Depends(current_user)):
+    """The user's usual dish from past orders, if it passes today's checks. Not an MCP tool."""
+    return service.usual(user, max_price)
+
+
+# ---------- group orders ----------
+# Guests send X-Guest-Token, which no other route accepts. They can never preview or place.
+
+class GroupStart(BaseModel):
+    restaurant_id: str | None = None
+
+
+class GroupJoin(BaseModel):
+    name: str
+    diet: str = "nonveg"
+    allergens: list[str] = []
+
+
+class GroupItemIn(BaseModel):
+    dish_id: str
+    quantity: int = 1
+
+
+@app.post("/api/groups")
+def start_group(body: GroupStart, user=Depends(current_user)):
+    return service.start_group(user, body.restaurant_id)
+
+
+@app.get("/api/groups/{code}/host")
+def group_for_host(code: str, user=Depends(current_user)):
+    return service.group_view(code, host_id=user)
+
+
+@app.post("/api/groups/{code}/import")
+def import_group(code: str, user=Depends(current_user)):
+    return service.import_group(user, code)
+
+
+@app.get("/api/groups/{code}", dependencies=[Depends(group_rate_limit)])
+def group(code: str, x_guest_token: str | None = Header(None)):
+    return service.group_view(code, x_guest_token)
+
+
+@app.post("/api/groups/{code}/join", dependencies=[Depends(group_rate_limit)])
+def join_group(code: str, body: GroupJoin):
+    return service.join_group(code, body.name, body.diet, body.allergens)
+
+
+@app.get("/api/groups/{code}/menu", dependencies=[Depends(group_rate_limit)])
+def group_menu(code: str, x_guest_token: str | None = Header(None)):
+    return service.group_menu(code, x_guest_token)
+
+
+@app.post("/api/groups/{code}/items", dependencies=[Depends(group_rate_limit)])
+def add_group_item(code: str, body: GroupItemIn, x_guest_token: str | None = Header(None)):
+    return service.add_group_item(code, x_guest_token, body.dish_id, body.quantity)
+
+
+@app.delete("/api/groups/{code}/items/{item_id}", dependencies=[Depends(group_rate_limit)])
+def remove_group_item(code: str, item_id: int, x_guest_token: str | None = Header(None),
+                      authorization: str | None = Header(None)):
+    host = auth.user_id_for(authorization) if authorization else None  # the host, if signed in
+    return service.remove_group_item(code, item_id, host, x_guest_token)
 
 
 @app.get("/api/profile")

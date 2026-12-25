@@ -283,7 +283,7 @@ def report(rows: list, records: list, args, started: datetime) -> str:
         "# Genie evaluation results", "",
         f"- Run: {started:%Y-%m-%d %H:%M} IST against {args.url}",
         f"- Model: {args.model}",
-        f"- Intents: {len(rows)} of data/intents.json ({', '.join(str(r['id']) for r in rows)})",
+        f"- Intents: {len(rows)} of {Path(args.intents).name} ({', '.join(str(r['id']) for r in rows)})",
         "- A simulated user says \"the first one\" to options and \"yes\" to a preview.",
         "- Restaurants have opening hours, so results depend on the time of the run.", "",
         "## Totals", "", totals(rows, args), "",
@@ -311,10 +311,12 @@ def main():
     parser.add_argument("--currency", default="USD", help="label for the prices, e.g. USD or INR")
     parser.add_argument("--model", default="not recorded (pass --model)", help="the model name, for the report")
     parser.add_argument("--out", default="results.md", help="where to write the report")
+    parser.add_argument("--intents", default=str(DATA / "intents.json"),
+                        help="the intents file (default data/intents.json)")
     args = parser.parse_args()
     args.url = args.url.rstrip("/")
 
-    intents = json.loads((DATA / "intents.json").read_text(encoding="utf-8"))
+    intents = json.loads(Path(args.intents).read_text(encoding="utf-8"))
     if args.ids:
         wanted = {int(i) for i in args.ids.split(",")}
         intents = [i for i in intents if i["id"] in wanted]

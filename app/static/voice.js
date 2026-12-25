@@ -1,0 +1,129 @@
+// Voice ordering, in the browser only (Web Speech API). The microphone writes what it heard into
+// the chat box and, after a short pause, submits the same form as typing: a spoken "yes" is a
+// typed "yes", so it only works while a valid preview is waiting, and the Confirm button stays.
+// "Read replies aloud" speaks only Genie's reply text, never the safety checklist rows.
+
+const SEND_AFTER_MS = 1500;  // the pause before a transcript is sent; editing it cancels the send
+
+const MIC_ERRORS = {
+  "not-allowed": "Microphone permission was denied. Allow it in the site settings, or type instead.",
+  "service-not-allowed": "Microphone permission was denied. Allow it in the site settings, or type instead.",
+  "no-speech": "I didn't hear anything. Press the microphone and try again.",
+  "audio-capture": "No microphone was found. You can type instead.",
+  "network": "Voice input needs a network connection. You can type instead.",
+};
+
+function voiceSupport(win) {
+  return {
+    listen: Boolean(win.SpeechRecognition || win.webkitSpeechRecognition),
+    speak: Boolean(win.speechSynthesis && win.SpeechSynthesisUtterance),
+  };
+}
+
+function voiceNote(support) {
+  if (support.listen && support.speak) return "";
+  if (support.listen) return "Reading replies aloud is not supported in this browser.";
+  if (support.speak) return "Voice input is not supported in this browser. Try Chrome or Edge.";
+  return "Voice is not supported in this browser. Try Chrome or Edge, or type instead.";
+}
+
+function setupVoice(win, doc) {
+  const el = (id) => doc.getElementById(id);
+  const mic = el("voice-mic"), lang = el("voice-lang"), read = el("voice-read");
+  const input = el("chat-input"), form = el("chat-form"), status = el("voice-status"), note = el("voice-note");
+  const support = voiceSupport(win);
+  const store = win.localStorage;
+
+  note.textContent = voiceNote(support);
+  note.hidden = !note.textContent;
+  mic.hidden = !support.listen;
+  el("voice-lang-label").hidden = !support.listen;
+  el("voice-read-label").hidden = !support.speak;
+  // A new key: under the old "voiceLang", hi-IN meant Hinglish too, so everyone starts again on en-IN.
+  if (store && store.getItem("voiceLanguage")) lang.value = store.getItem("voiceLanguage");
+  read.checked = Boolean(store && store.getItem("voiceRead") === "on");
+  lang.addEventListener("change", () => store && store.setItem("voiceLanguage", lang.value));
+  read.addEventListener("change", () => {
+    if (store) store.setItem("voiceRead", read.checked ? "on" : "off");
+    if (!read.checked && support.speak) win.speechSynthesis.cancel();
+  });
+
+  let recognition = null;  // set while listening
+  let sendTimer = null;
+  let heard = "";
+
+  function say(text) { status.textContent = text; }
+
+  function cancelSend() {
+    if (sendTimer) win.clearTimeout(sendTimer);
+    sendTimer = null;
+  }
+
+  function stopped() {
+    recognition = null;
+    mic.classList.remove("listening");
+    mic.setAttribute("aria-pressed", "false");
+  }
+
+  function listen() {
+    if (recognition) { recognition.stop(); return; }  // a second press stops listening
+    if (input.disabled) { say("Wait for Genie's answer, then speak."); return; }
+    cancelSend();
+    if (support.speak) win.speechSynthesis.cancel();  // do not listen to our own voice
+    const Recognition = win.SpeechRecognition || win.webkitSpeechRecognition;
+    recognition = new Recognition();
+    recognition.lang = lang.value;
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    heard = "";
+    recognition.onresult = (event) => {
+      heard = Array.from(event.results).map((result) => result[0].transcript).join(" ").trim();
+      input.value = heard;  // always visible, and editable
+    };
+    recognition.onerror = (event) => say(MIC_ERRORS[event.error] || "");
+    recognition.onend = () => {
+      stopped();
+      if (!heard) return;  // nothing heard: the error (if any) is already shown
+      say("Sending in a moment. Edit the text to stop it.");
+      sendTimer = win.setTimeout(() => {
+        sendTimer = null;
+        if (input.value.trim() === heard && !input.disabled) {
+          say("");
+          form.requestSubmit();  // exactly what pressing Send does
+        }
+      }, SEND_AFTER_MS);
+    };
+    try {
+      recognition.start();
+      mic.classList.add("listening");
+      mic.setAttribute("aria-pressed", "true");
+      say("Listening…");
+    } catch (error) {
+      stopped();
+      say("The microphone could not start. You can type instead.");
+    }
+  }
+
+  mic.addEventListener("click", listen);
+  input.addEventListener("input", () => {  // the user edits the transcript: it waits for Send
+    if (sendTimer) { cancelSend(); say("Not sent yet: press Send when ready."); }
+  });
+  form.addEventListener("submit", () => { cancelSend(); say(""); });
+
+  return {
+    support,
+    speak(text) {
+      if (!support.speak || !read.checked || !text) return;
+      win.speechSynthesis.cancel();
+      const utterance = new win.SpeechSynthesisUtterance(text);
+      utterance.lang = lang.value;
+      win.speechSynthesis.speak(utterance);
+    },
+  };
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { voiceSupport, voiceNote, setupVoice, SEND_AFTER_MS };  // for the tests (node)
+} else {
+  window.voice = setupVoice(window, document);
+}

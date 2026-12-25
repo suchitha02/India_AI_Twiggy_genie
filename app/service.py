@@ -9,7 +9,7 @@ from functools import wraps
 from sqlalchemy import update
 
 from . import auth, rules
-from .db import Audit, Cart, Confirmation, Dish, Order, Restaurant, User, session
+from .db import Audit, Cart, Confirmation, Dish, Group, GroupGuest, GroupItem, Order, Restaurant, User, session
 from .rules import Refused
 
 HIGH_VALUE = 2000
@@ -131,6 +131,66 @@ def search(user_id: int, query="", cuisine="", veg_only=False, max_price=None, m
         for entry in results:
             entry["dishes"] = sorted(entry["dishes"], key=lambda d: (-d["rating"], d["price"]))[:5]
         return results
+
+
+def suggest(user_id: int, weather: str | None = None, max_price: int | None = None, warm: bool = False,
+            count: int = 3) -> dict:
+    """Up to `count` dishes for this time of day (and weather, if known), different from each
+    other. They come from search, so the same open, diet, allergy and limit rules apply."""
+    with session() as s:
+        cart = s.get(Cart, user_id)
+        limits = [n for n in (max_price, cart.max_total if cart else None) if n is not None]
+    now = rules.now_ist()
+    meal = rules.meal_for(now.hour)
+    dishes = [d | {"restaurant_name": r["name"], "cuisine": r["cuisine"]}
+              for r in search(user_id, max_price=min(limits) if limits else None, limit=1000)
+              for d in r["dishes"]]
+    score = lambda d: rules.moment_score(f"{d['name']} {d['cuisine']}", meal, weather, warm)
+    picks, names = [], set()
+    for dish in sorted(dishes, key=lambda d: (-score(d), -d["rating"], d["price"], d["id"])):
+        name = dish["name"].split(" (")[0]  # one size of each dish
+        if name not in names:
+            picks.append(dish)
+            names.add(name)
+        if len(picks) == count:
+            break
+    return {"meal": meal, "weather": weather, "reason": rules.moment_reason(now, meal, weather),
+            "dishes": picks}
+
+
+def usual(user_id: int, max_price: int | None = None) -> dict:
+    """The user's usual dish, decided by code from their past orders (cancelled ones do not
+    count): first a dish in 2 or more orders, else the most ordered, newest first on a tie.
+    A dish is offered only if it passes the checks add_to_cart makes today (city, open, diet,
+    profile and chat allergies) and the stated limit; one that fails is skipped, with why.
+    It is a suggestion: nothing here switches a check off."""
+    with session() as s:
+        user, cart = s.get(User, user_id), s.get(Cart, user_id)
+        orders = s.query(Order).filter(Order.user_id == user_id, Order.cancelled.is_(False)).all()
+        counts = {}  # (restaurant id, dish id) -> [orders it is in, total quantity, last ordered]
+        for order in orders:
+            for line in order.lines:
+                count = counts.setdefault((order.restaurant_id, line["dish_id"]), [0, 0, 0.0])
+                count[0], count[1], count[2] = count[0] + 1, count[1] + line["quantity"], max(count[2], order.placed_at)
+        ranked = sorted(counts, key=lambda key: (-counts[key][0], -counts[key][1], -counts[key][2]))
+        excluded = _excluded(user, cart.extra_allergens if cart else [])
+        limits = [n for n in (max_price, cart.max_total if cart else None) if n is not None]
+        skipped = []
+        for restaurant_id, dish_id in ranked:
+            restaurant, dish = s.get(Restaurant, restaurant_id), s.get(Dish, dish_id)
+            try:
+                _check_restaurant(user, restaurant)
+                _check_dish(dish, user, excluded)
+                if limits and dish.price > min(limits):
+                    raise Refused("OVER_LIMIT", f"{dish.name} costs Rs {dish.price}, above your limit "
+                                                f"(you said under Rs {min(limits)})")
+            except Refused as refused:
+                skipped.append({"name": dish.name, "restaurant_name": restaurant.name, "why": refused.message})
+                continue
+            found = _dish_dict(dish) | {"restaurant_name": restaurant.name, "orders": counts[(restaurant_id, dish_id)][0],
+                                        "eta_minutes": _eta(user, restaurant, dish.prep_minutes)}
+            return {"usual": found, "past_orders": len(orders), "skipped": skipped}
+        return {"usual": None, "past_orders": len(orders), "skipped": skipped}
 
 
 def city_closed(user_id: int) -> dict | None:
@@ -525,3 +585,165 @@ def cancel_order(user_id: int, order_id: str) -> dict:
             raise Refused("TOO_LATE", f"Too late to cancel: the order is already {words}.")
         order.cancelled = True
         return _order_dict(order)
+
+
+# ---------- group orders ----------
+# The host shares /group/<code>. Guests (no account) add dishes checked against their own diet
+# and allergies. Only the host can import them, into their own cart, where every normal check
+# runs again with the host's profile; preview, the yes and place_order are unchanged.
+
+GROUP_SECONDS = 2 * 60 * 60
+MAX_GUESTS, MAX_GROUP_ITEMS, MAX_NAME = 20, 100, 40
+
+
+def _group(s, code: str) -> Group:
+    group = s.get(Group, code)
+    if not group:
+        raise Refused("GROUP_NOT_FOUND", "No such group order. Check the link.")
+    if group.expires_at < time.time():
+        raise Refused("GROUP_EXPIRED", "This group order link has expired.")
+    return group
+
+
+def _guest(s, group: Group, token: str | None) -> GroupGuest:
+    guest = s.get(GroupGuest, token) if token else None
+    if not guest or guest.group_code != group.code:
+        raise Refused("NOT_A_GUEST", "Join this group order first.")
+    return guest
+
+
+def _hosted(s, code: str, host_id: int) -> Group:
+    group = _group(s, code)
+    if group.host_id != host_id:
+        raise Refused("GROUP_NOT_FOUND", "No such group order. Check the link.")  # same as unknown
+    return group
+
+
+def start_group(host_id: int, restaurant_id: str | None = None) -> dict:
+    """The cart's restaurant if the cart has one, else the one chosen. It must be open and in
+    the host's city: a closed restaurant cannot take a group order."""
+    with session() as s:
+        user, cart = s.get(User, host_id), s.get(Cart, host_id)
+        restaurant_id = (cart.restaurant_id if cart and cart.items else None) or restaurant_id
+        restaurant = s.get(Restaurant, restaurant_id) if restaurant_id else None
+        if not restaurant:
+            raise Refused("NOT_FOUND", "Choose a restaurant for the group order")
+        _check_restaurant(user, restaurant)
+        group = Group(code=secrets.token_urlsafe(16), host_id=host_id, restaurant_id=restaurant.id,
+                      expires_at=time.time() + GROUP_SECONDS)
+        s.add(group)
+        s.flush()
+        return _group_view(s, group)
+
+
+def _group_view(s, group: Group, guest_token: str | None = None) -> dict:
+    """What anyone with the link sees: the restaurant and the shared list. No user data."""
+    restaurant = s.get(Restaurant, group.restaurant_id)
+    items = []
+    for item in s.query(GroupItem).filter(GroupItem.group_code == group.code).order_by(GroupItem.id):
+        dish, guest = s.get(Dish, item.dish_id), s.get(GroupGuest, item.guest_token)
+        items.append({"id": item.id, "guest": guest.name, "mine": item.guest_token == guest_token,
+                      "dish_id": dish.id, "name": dish.name, "price": dish.price, "quantity": item.quantity,
+                      "line_total": dish.price * item.quantity})
+    return {"code": group.code, "link": f"/group/{group.code}",
+            "restaurant": {"name": restaurant.name, "open_now": rules.is_open(restaurant),
+                           "open_hours": restaurant.open_hours},
+            "expires_in_seconds": max(0, int(group.expires_at - time.time())),
+            "items": items, "total": sum(i["line_total"] for i in items)}
+
+
+def group_view(code: str, guest_token: str | None = None, host_id: int | None = None) -> dict:
+    with session() as s:
+        group = _hosted(s, code, host_id) if host_id is not None else _group(s, code)
+        return _group_view(s, group, guest_token)
+
+
+def join_group(code: str, name: str, diet: str = "nonveg", allergens=None) -> dict:
+    """A guest gives a display name and, if they like, their diet and allergies. Unknown words
+    are refused (fail closed), exactly as for a user's profile."""
+    name = " ".join((name or "").split())[:MAX_NAME]
+    if not name:
+        raise Refused("BAD_NAME", "Enter a name so the group knows whose dish it is")
+    diet, allergens = rules.normalise_diet(diet or "nonveg"), rules.normalise_allergens(allergens)
+    with session() as s:
+        group = _group(s, code)
+        if s.query(GroupGuest).filter(GroupGuest.group_code == code).count() >= MAX_GUESTS:
+            raise Refused("GROUP_FULL", f"This group order already has {MAX_GUESTS} people")
+        guest = GroupGuest(token=secrets.token_urlsafe(24), group_code=group.code, name=name, diet=diet,
+                           allergens=allergens)
+        s.add(guest)
+        return {"guest_token": guest.token, "name": name, "diet": diet, "allergens": allergens}
+
+
+def group_menu(code: str, guest_token: str) -> dict:
+    """The restaurant's dishes this guest can eat (their diet and allergies)."""
+    with session() as s:
+        group = _group(s, code)
+        guest = _guest(s, group, guest_token)
+        restaurant = s.get(Restaurant, group.restaurant_id)
+        dishes = [{k: getattr(d, k) for k in ("id", "name", "price", "veg_type", "spice_level", "allergens")}
+                  for d in s.query(Dish).filter(Dish.restaurant_id == restaurant.id).order_by(Dish.id)
+                  if not rules.dish_problems(d, guest.diet, guest.allergens)]
+        return {"restaurant": restaurant.name, "open_now": rules.is_open(restaurant), "dishes": dishes}
+
+
+def add_group_item(code: str, guest_token: str, dish_id: str, quantity: int = 1) -> dict:
+    with session() as s:
+        group = _group(s, code)
+        guest = _guest(s, group, guest_token)
+        restaurant, dish = s.get(Restaurant, group.restaurant_id), s.get(Dish, dish_id)
+        if not dish or dish.restaurant_id != restaurant.id:
+            raise Refused("NOT_FOUND", f"No dish {dish_id} at {restaurant.name}")
+        if not rules.is_open(restaurant):
+            raise Refused("RESTAURANT_CLOSED", f"{restaurant.name} is closed (hours {restaurant.open_hours} IST)")
+        if not 1 <= quantity <= MAX_QUANTITY:
+            raise Refused("BAD_QUANTITY", f"Quantity must be between 1 and {MAX_QUANTITY}")
+        if problems := rules.dish_problems(dish, guest.diet, guest.allergens):
+            raise Refused("UNSAFE_DISH", f"{dish.name}: {'; '.join(problems)}")
+        if s.query(GroupItem).filter(GroupItem.group_code == code).count() >= MAX_GROUP_ITEMS:
+            raise Refused("GROUP_FULL", "This group order has too many items")
+        s.add(GroupItem(group_code=code, guest_token=guest.token, dish_id=dish.id, quantity=quantity))
+        s.flush()
+        return _group_view(s, group, guest_token)
+
+
+def remove_group_item(code: str, item_id: int, host_id: int | None = None, guest_token: str | None = None) -> dict:
+    """The host may remove any item; a guest only their own."""
+    with session() as s:
+        group = _group(s, code)
+        item = s.get(GroupItem, item_id)
+        if not item or item.group_code != code:
+            raise Refused("NOT_FOUND", "No such item in this group order")
+        if group.host_id != host_id and item.guest_token != guest_token:
+            raise Refused("NOT_A_GUEST", "Only the host or the person who added it can remove it")
+        s.delete(item)
+        s.flush()
+        return _group_view(s, group, guest_token)
+
+
+def import_group(host_id: int, code: str) -> dict:
+    """Move the group's items into the host's cart. Each item is checked again against its
+    guest's diet and allergies, then added with add_to_cart, so the host's profile, chat
+    allergies, the open and city checks and the stated limit apply too. Items that are refused
+    stay in the list, with the reason, so the host can remove them."""
+    with session() as s:
+        group = _hosted(s, code, host_id)
+        items = []
+        for item in s.query(GroupItem).filter(GroupItem.group_code == code).order_by(GroupItem.id):
+            guest, dish = s.get(GroupGuest, item.guest_token), s.get(Dish, item.dish_id)
+            items.append((item.id, guest.name, dish.name, item.dish_id, item.quantity,
+                          rules.dish_problems(dish, guest.diet, guest.allergens)))
+    added, refused = [], []
+    for item_id, guest_name, dish_name, dish_id, quantity, guest_problems in items:
+        try:
+            if guest_problems:
+                raise Refused("UNSAFE_DISH", f"{dish_name}: {'; '.join(guest_problems)} (for {guest_name})")
+            add_to_cart(host_id, dish_id, quantity)
+        except Refused as e:
+            refused.append({"id": item_id, "guest": guest_name, "name": dish_name, "code": e.code, "why": e.message})
+            continue
+        added.append({"guest": guest_name, "name": dish_name, "quantity": quantity})
+        with session() as s:
+            if item := s.get(GroupItem, item_id):
+                s.delete(item)
+    return {"added": added, "refused": refused, "cart": view_cart(host_id)}

@@ -515,6 +515,7 @@ function addToolCall(turn, call) {
 function showReply(turn, answer) {
   turn.text.className = "";
   turn.text.textContent = answer.reply;
+  if (window.voice) window.voice.speak(answer.reply);  // only the reply text, if "Read replies aloud" is on
   if (answer.option_details) turn.bubble.append(optionList(answer.option_details));
   for (const [field, className] of [["options", "options"], ["preview", "preview"]]) {
     if (field === "options" && answer.option_details) continue;  // shown as rows above

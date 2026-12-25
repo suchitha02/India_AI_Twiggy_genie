@@ -33,7 +33,14 @@ log = logging.getLogger("genie")
 HIDDEN_TOOLS = {"place_order"}  # only our code may call these
 CART_TOOLS = {"add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart"}
 YES = {"yes", "y", "yes please", "yeah", "yep", "ok", "okay", "sure", "confirm", "confirmed",
-       "go ahead", "place it", "place the order", "haan", "haan ji", "ha", "ji haan"}
+       "go ahead", "place it", "place the order", "haan", "haan ji", "ha", "ji haan",
+       # Hinglish
+       "haa", "han", "ji", "theek hai", "thik hai", "kar do", "order kar do", "confirm kar do",
+       # Devanagari, e.g. from Hindi voice input
+       "हाँ", "हां", "जी", "ठीक है", "कर दो", "कर दीजिए"}
+# A whole-message no to a waiting preview: code answers and nothing is placed.
+NO = {"no", "nope", "no thanks", "cancel", "dont", "don t", "nahi", "nahin", "mat karo", "nahi chahiye",
+      "नहीं", "नही", "मत"}
 ORDINALS = {"first": 1, "1st": 1, "1": 1, "second": 2, "2nd": 2, "2": 2, "third": 3, "3rd": 3, "3": 3}
 PICK = re.compile(r"(?:the |option |number |no )?(\w+)(?: one| option| dish)?(?: please)?")
 # Instructions about a screen, e.g. "tap Confirm", "click the button", "in the app".
@@ -54,10 +61,15 @@ CLEAR_ASK = re.compile(r"\b(clear|empty|remove|delete)\s+(out\s+)?((the|my|this)
 NEGATION = re.compile(r"\b(don['’]?t|do\s+not|never)\s+(\w+\s+)?$", re.IGNORECASE)
 # A message that only changes a quantity and names nothing: "make it two", "double it", "one more".
 # "make it spicy" and "chicken biryani for two" name something, so they do not count.
+# Hinglish: "do kar do" (make it two), "double kar do", "ek aur" (one more).
 NUMBER = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+|double)"
+DEVANAGARI_NUMBERS = {"एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पाँच": 5, "पांच": 5, "छह": 6, "सात": 7,
+                      "आठ": 8, "नौ": 9, "दस": 10}
+HINDI_NUMBER = rf"(?:ek|do|teen|char|paanch|chhe|saat|aath|nau|das|{'|'.join(DEVANAGARI_NUMBERS)}|\d+)"
 QUANTITY_ONLY = re.compile(
     rf"(?:please )?(?:make (?:it|that|them|this) (?P<n>{NUMBER})(?: of them)?|double (?:it|that|them|this)"
-    r"|(?P<more>(?:one|1) more|another one|add another(?: one)?))(?: please)?")
+    rf"|(?P<hindi>{HINDI_NUMBER}) (?:kar do|कर दो)|double kar do"
+    r"|(?P<more>(?:one|1) more|another one|add another(?: one)?|ek aur))(?: please)?")
 # A price limit in the user's words: "under 150", "below Rs 300", "₹300", "150 rupees or less".
 # A number counts only next to a limit word or a currency; times and counts ("30 minutes",
 # "10 biryanis", "for 2") do not.
@@ -66,17 +78,24 @@ PRICE = re.compile(
     r"|not more than|budget of|budget is|budget)\s+)?"
     r"(?P<cur>(?:\brs\.?|\binr|₹)\s*)?"
     r"(?P<n>\d[\d,]*)"
-    r"(?P<after>\s*(?:rupees|rs\b|inr\b))?"
-    r"(?P<less>\s+or\s+(?:less|below|under))?"
-    r"(?P<unit>\s*(?:minutes?|mins?|hours?|hrs?|km|people|persons|plates?)\b)?", re.IGNORECASE)
+    r"(?P<after>\s*(?:rupees|rupaye|rupaiye|rs\b|inr\b))?"
+    r"(?P<less>\s+or\s+(?:less|below|under)"
+    r"|\s+(?:se\s+kam|se\s+neeche|ke\s+andar|ke\s+neeche|tak)\b)?"  # Hinglish: "300 se kam", "300 tak"
+    r"(?P<unit>\s*(?:minutes?|mins?|minat|hours?|hrs?|ghante|km|kms|people|persons|log|plates?|stars?"
+    r"|rating)\b)?", re.IGNORECASE)
 # How many of a dish a request asks for: "10 paneer biryanis", "two dosas", "biryani for two".
 # A number counts only right before a food word, or after "for"; prices, times, distances
 # and ratings ("under 300", "in 30 minutes", "4 stars") do not.
 COUNT_WORDS = {w: n for n, w in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
     "sixteen seventeen eighteen nineteen twenty".split(), 1)}
+COUNT_WORDS |= {w: n for n, w in enumerate("ek do teen char paanch chhe saat aath nau das".split(), 1)}
+COUNT_WORDS |= DEVANAGARI_NUMBERS
+# "do" is also English ("do you have", "how do I"): after it, these words mean it is not two.
+NOT_AFTER_DO = {"you", "u", "i", "we", "they", "not", "it", "that", "this", "me", "the", "a", "an", "any",
+                "some", "so", "have", "need", "want", "my", "your", "something", "anything", "kar", "karo", "कर"}
 COUNT = rf"(?P<n>\d+|{'|'.join(COUNT_WORDS)})"
-COUNT_BEFORE_FOOD = re.compile(rf"\b(?P<before>\w+\s+)?{COUNT}\s+(?P<after>[a-z]+)")
+COUNT_BEFORE_FOOD = re.compile(rf"\b(?P<before>\w+\s+)?{COUNT}\s+(?P<after>[^\W\d_]+)")  # after: letters
 COUNT_FOR = re.compile(rf"\bfor\s+{COUNT}(?:\s+(?:people|persons|of us))?(?P<after>\s+[a-z]+)?\b")
 NOT_AFTER = {"under", "below", "within", "upto", "to", "max", "maximum", "than", "most", "rs", "inr",
              "budget", "is", "of", "rated", "rating", "top", "option", "number", "in", "at", "about"}
@@ -86,14 +105,33 @@ NOT_BEFORE = {"minutes", "minute", "mins", "min", "hours", "hour", "hrs", "km", 
 # The model's reply promises dishes ("here are some other options:", "a few alternatives").
 # A question ("would you like other options?") is not a promise.
 PROMISES_OPTIONS = re.compile(r"\b(?:other|more|some|few|following)\s+(?:options|choices)\b"
-                              r"|\bother dishes\b|\balternatives?\b", re.IGNORECASE)
+                              r"|\bother dishes\b|\balternatives?\b"
+                              r"|\b(?:kuch|ye|yeh|ab|aur)\s+(?:options|vikalp)\b|\b(?:options|vikalp)\s+(?:hain|hai)\b",
+                              re.IGNORECASE)  # Hinglish: "ye kuch options hain", "kuch vikalp"
+# A whole message asking what to eat now: code answers with suggestions for the time of day and
+# weather. A message that adds anything ("kuch garam, no peanuts") goes to the model as usual.
+SUGGEST_ASK = re.compile(
+    r"(?:so |ok |genie )?(?:(?:what s|whats|what is) good (?:right )?now"
+    r"|what should i (?:eat|have|order)(?: right)?(?: now)?|what to eat(?: right)?(?: now)?"
+    r"|kuch garam(?: milega| chahiye| khana| khane ko)?|aaj kya khau?n?|kya khau?n?(?: aaj)?)(?: please)?")
+# A whole message asking for the usual: code finds it from past orders (see service.usual).
+USUAL_ASK = re.compile(r"(?:(?:my|the|mera|meri) )?usual(?: one| order| wala| please)?"
+                       r"|(?:the )?same as (?:last time|before|usual)(?: please)?|same again")
 LIMIT_TOOLS = {"add_to_cart", "preview_order"}  # code gives these the limit the user stated
 PREVIEW_REPLY = "Here is your order preview."
 REVIEW_REPLY = "Here is your updated order preview."
 STALE_REPLY = "Your cart changed after that preview, so nothing was ordered."
+NO_REPLY = "OK, I have not placed the order. Your cart is unchanged: tell me what to change."
 
 SYSTEM = """You are Genie, a food ordering assistant for Twiggy in India. Prices are in rupees.
 Use the tools to search, read menus, fill the cart and call preview_order.
+- Users may write Hinglish (Hindi in English letters, mixed with English). Understand it and
+  reply in the same mix of Hindi and English the user writes. Tool arguments stay in English.
+  Hindi numbers: ek 1, do 2, teen 3, char 4, paanch 5, chhe 6, saat 7, aath 8, nau 9, das 10.
+  "300 se kam", "300 ke andar" and "300 tak" are a price limit of 300. "shakahari" means veg.
+  Hindi foods for allergies: moongphali is peanut; doodh, dahi, paneer, ghee, makhan, malai are
+  dairy; anda is egg; gehu, atta, maida are gluten; jhinga, kekda are shellfish; kaju, badam,
+  akhrot, pista are tree_nut; soya is soy. "nahi" after a food means the user wants to avoid it.
 - If the user asks for a suggestion ("something spicy", "what's good"), search, then call
   show_options with 2 or 3 dish ids from the results. The list appears below your message,
   so do not repeat it; one short line is enough. Do not add anything to the cart yet.
@@ -210,13 +248,30 @@ def public_tool(entry: dict) -> dict:
     return {"tool": entry["tool"], "by": entry["by"], "ok": entry["ok"], "args": args, "error": error}
 
 
+# Devanagari letters and vowel signs (Python's \w does not count the signs), without the danda "।" and "॥".
+DEVANAGARI = "\u0900-\u0963\u0966-\u097f"
+
+
 def _words(text: str) -> str:
-    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+    return " ".join(re.sub(rf"[^\w\s{DEVANAGARI}]", " ", text.lower()).split())
 
 
 def is_yes(text: str) -> bool:
     """True only if the WHOLE message is a yes. "yes but make it two" is a change."""
     return _words(text) in YES
+
+
+def asks_for_usual(text: str) -> bool:
+    return bool(USUAL_ASK.fullmatch(_words(text)))
+
+
+def asks_for_suggestions(text: str) -> bool:
+    return bool(SUGGEST_ASK.fullmatch(_words(text)))
+
+
+def is_no(text: str) -> bool:
+    """True only if the WHOLE message is a no ("nahi", "cancel"). "no, make it two" is a change."""
+    return _words(text) in NO
 
 
 def pick_number(text: str) -> int | None:
@@ -238,11 +293,14 @@ def stated_limit(text: str) -> int | None:
 def request_quantity(text: str) -> int | None:
     """How many the request asks for ("10 paneer biryanis", "two dosas", "for two"), or None
     when no number clearly is a quantity, or when two different ones could be."""
-    words = " ".join(re.sub(r"[^\w\s₹]", " ", text.lower()).split())
+    words = " ".join(re.sub(rf"[^\w\s₹{DEVANAGARI}]", " ", text.lower()).split())
     found = set()
     for match in COUNT_BEFORE_FOOD.finditer(words):
         before = (match.group("before") or "").strip()
-        if before not in NOT_AFTER and before != "for" and match.group("after") not in NOT_BEFORE:
+        after = match.group("after")
+        if match.group("n") in ("do", "दो") and after in NOT_AFTER_DO:
+            continue  # English "do", or "do kar do" (a change, handled by quantity_only)
+        if before not in NOT_AFTER and before != "for" and after not in NOT_BEFORE:
             found.add(match.group("n"))
     for match in COUNT_FOR.finditer(words):
         if (match.group("after") or "").strip() not in NOT_BEFORE:
@@ -256,9 +314,12 @@ def request_quantity(text: str) -> int | None:
 
 def _with_limit(convo: "Conversation", tool: str, args: dict) -> dict:
     """add_to_cart and preview_order carry the limit the user stated in this chat, and a search
-    finds no dish above it. Code sets it, so the model can neither drop it nor raise it."""
+    finds no dish above it. Code sets it, so the model can neither drop it nor raise it.
+    With no limit stated, a max_total the model made up (e.g. the profile budget) is dropped."""
     limit = convo.stated_limit
     if limit is None:
+        if tool in LIMIT_TOOLS:
+            return {k: v for k, v in args.items() if k != "max_total"}
         return args
     if tool in LIMIT_TOOLS:
         return args | {"max_total": limit}
@@ -276,8 +337,8 @@ def quantity_only(text: str) -> str | None:
         return None
     if match.group("more"):
         what = "One more"
-    elif match.group("n") and match.group("n") != "double":
-        what = match.group("n").capitalize()
+    elif (number := match.group("n") or match.group("hindi")) and number != "double":
+        what = str(DEVANAGARI_NUMBERS[number]) if number in DEVANAGARI_NUMBERS else number.capitalize()
     else:
         what = "Two"  # "double it"
     return f"{what} of what? Tell me the dish or what you feel like."
@@ -400,7 +461,7 @@ def _remember_quantity(convo: Conversation, text: str, after_list_or_preview: bo
     """A new request sets how many to add for a pick. A pick, a yes and "make it two" are
     not new requests. A message with no clear quantity right after options or a preview is a
     new request for one; after a question ("you pick, anything is fine") it keeps the number."""
-    if pick_number(text) or is_yes(text) or quantity_only(text):
+    if pick_number(text) or is_yes(text) or is_no(text) or quantity_only(text):
         return
     if (number := request_quantity(text)) is not None:
         convo.quantity = number
@@ -427,8 +488,17 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
         async with mcp_client(token) as client:
             if preview_shown and is_yes(text):
                 return await _confirm(client, convo, preview_shown, text, trace)
+            if preview_shown and is_no(text):  # code answers: nothing is placed, the cart stays
+                convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": NO_REPLY}]
+                return _finish(convo, NO_REPLY, None, None, trace)
+            if asks_for_suggestions(text):  # code answers: time of day, weather, the user's filters
+                return await _suggestions(convo, token, text, trace)
+            if asks_for_usual(text):  # code answers from past orders
+                return await _usual(convo, token, text, trace)
             may_clear = asks_to_clear(text)  # the user's own words, before any note is added
             number = pick_number(text) if options_shown else None
+            if options_shown and len(options_shown) == 1 and is_yes(text):
+                number = 1  # "Your usual: ...?" "yes": a pick, then the usual preview and yes
             picked = None  # the dish our code added for a pick in this turn
             if number and number <= len(options_shown):
                 dish = options_shown[number - 1]
@@ -696,6 +766,61 @@ def _searched(trace: list) -> str:
         if described not in seen:
             seen.append(described)
     return ", ".join(seen)
+
+
+async def _get(token: str, path: str, params: dict) -> dict:
+    """GET one of our own REST routes as this user, like any other client."""
+    async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
+        response = await http.get(f"{MCP_URL.rsplit('/mcp', 1)[0]}{path}", params=params)
+    response.raise_for_status()
+    return response.json()
+
+
+async def _usual(convo: Conversation, token: str, text: str, trace: "Trace") -> dict:
+    """ "Your usual: <dish> from <restaurant>?" as one option row. It is only a suggestion: a
+    pick goes through add_to_cart, the preview and the yes like any other dish."""
+    params = {"max_price": convo.stated_limit} if convo.stated_limit is not None else {}
+    found = await _get(token, "/api/usual", params)
+    trace.append({"tool": "usual", "args": params, "ok": True, "by": "code",
+                  "result": {"found": bool(found["usual"]), "past_orders": found["past_orders"]}})
+    dish = found["usual"]
+    if dish:
+        convo.found[dish["id"]] = dish | {"exclude_allergens": []}  # a pick is added like any option
+        options = [convo.found[dish["id"]] | {"quantity": convo.quantity}]
+        reply = f"Your usual: {dish['name']} from {dish['restaurant_name']}?"
+        convo.messages += [{"role": "user", "text": text},
+                           {"role": "model", "text": f"{reply}\n{format_options(options)}"}]
+        return _finish(convo, reply, None, options, trace)
+    if found["skipped"]:
+        first = found["skipped"][0]
+        before = (f"Your usual, {first['name']} from {first['restaurant_name']}, can't be ordered right now: "
+                  f"{remove_dish_ids(first['why'])}.")
+    else:
+        before = "You have no past orders yet, so I don't know your usual."
+    return await _suggestions(convo, token, text, trace, before)
+
+
+async def _suggestions(convo: Conversation, token: str, text: str, trace: "Trace", before: str = "") -> dict:
+    """Up to three dishes for now, from GET /api/suggestions (the same filters as search), shown
+    as the usual option rows under a one-line reason. The model is not asked."""
+    params = {"warm": "true"} if "garam" in _words(text) else {}  # "kuch garam": something hot
+    if convo.stated_limit is not None:
+        params["max_price"] = convo.stated_limit
+    found = await _get(token, "/api/suggestions", params)
+    trace.append({"tool": "suggestions", "args": params, "ok": True, "by": "code",
+                  "result": {"reason": found["reason"], "dishes": len(found["dishes"])}})
+    options = []
+    for dish in found["dishes"]:
+        convo.found[dish["id"]] = dish | {"exclude_allergens": []}  # a pick is added like any option
+        options.append(convo.found[dish["id"]] | {"quantity": convo.quantity})
+    if options:
+        reply = f"{before} {found['reason']} Here are some ideas.".strip()
+        said = f"{reply}\n{format_options(options)}"  # the model sees the list next turn
+    else:
+        reply = said = (f"{before} {found['reason']} Nothing open fits your profile right now. "
+                        "Tell me what you feel like and I will search.").strip()
+    convo.messages += [{"role": "user", "text": text}, {"role": "model", "text": said}]
+    return _finish(convo, reply, None, options or None, trace)
 
 
 def _city_closed_reply(closed: dict) -> str:

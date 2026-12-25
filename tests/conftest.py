@@ -36,6 +36,17 @@ def midday(monkeypatch):
     monkeypatch.setattr(rules, "now_ist", lambda: noon)  # city_closed passes "now" to is_open itself
 
 
+@pytest.fixture(autouse=True)
+def no_real_weather(monkeypatch):
+    """Tests never call Open-Meteo: the weather is unknown unless a test fakes it."""
+    from app import weather
+
+    async def unavailable(city):
+        raise OSError("no network in tests")
+    monkeypatch.setattr(weather, "_fetch", unavailable)
+    weather._cache.clear()
+
+
 @pytest.fixture(scope="session")
 def base_url():
     """The real app on a free port in a background thread, for tests that use HTTP."""

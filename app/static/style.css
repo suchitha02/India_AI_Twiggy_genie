@@ -375,6 +375,16 @@ p { margin: 0 0 0.75rem; }
 .chat-form { display: flex; gap: 0.6rem; align-items: center; }
 .chat-form input { flex: 1; margin: 0; min-width: 0; }
 .chat-form input:disabled { background: var(--cream); }
+.chat-form .mic { min-width: 44px; min-height: 44px; padding: 0.3rem 0.6rem; font-size: 1.1rem; }
+.chat-form .mic.listening { background: var(--tomato); color: var(--white); }
+.voice-controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem;
+  font-size: 0.9rem; color: var(--brown-soft); }
+.voice-controls label { display: inline-flex; align-items: center; margin: 0; font-weight: 600; }
+.voice-controls select { margin: 0 0 0 0.3rem; padding: 0.2rem 0.4rem; }
+.voice-read input { width: auto; margin: 0 0.3rem 0 0; }
+.voice-status:empty { display: none; }
+.voice-status { font-weight: 600; color: var(--brown); }
+.voice-note { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--brown-soft); }
 
 .secondary {
   min-height: 38px;
@@ -598,3 +608,15 @@ button[aria-busy="true"]::before {
 .food-dot.veg { color: var(--success); }
 .food-dot.nonveg { color: var(--tomato-dark); }
 .food-dot.egg { color: #B7791F; }
+
+/* ---------- group orders ---------- */
+.group-host { margin-top: 1rem; padding-top: 0.8rem; border-top: 2px dashed var(--brown-soft); }
+.group-link-row { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+.group-link-row input { flex: 1; min-width: 0; margin: 0; font-size: 0.85rem; }
+.group-host .primary { margin-top: 0.5rem; }
+.group-page { max-width: 720px; margin: 1.5rem auto; display: grid; gap: 1.2rem; }
+.group-menu { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
+.group-menu li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between;
+  padding: 0.5rem 0.7rem; border: var(--line); border-radius: 10px; background: var(--white); }
+.group-menu input { width: 4.5rem; margin: 0; }
+.group-menu .dish { flex: 1 1 12rem; font-weight: 700; }

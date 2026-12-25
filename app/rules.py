@@ -27,8 +27,16 @@ SYNONYMS = {
     "pistachio": ["tree_nut"], "pistachios": ["tree_nut"], "hazelnut": ["tree_nut"],
     "hazelnuts": ["tree_nut"],
     "nut": ["peanut", "tree_nut"], "nuts": ["peanut", "tree_nut"],  # the safer reading: both
+    # Hindi words in English letters (Hinglish)
+    "moongphali": ["peanut"], "moongfali": ["peanut"], "mungfali": ["peanut"],
+    "doodh": ["dairy"], "makhan": ["dairy"], "makkhan": ["dairy"],
+    "anda": ["egg"], "ande": ["egg"],
+    "gehu": ["gluten"], "gehun": ["gluten"],
+    "jhinga": ["shellfish"], "jheenga": ["shellfish"], "kekda": ["shellfish"],
+    "akhrot": ["tree_nut"], "pista": ["tree_nut"],
 }
 DIETS = {"veg", "jain", "eggetarian", "nonveg"}
+DIET_SYNONYMS = {"shakahari": "veg", "shakahaari": "veg"}  # Hinglish; anything else unknown is refused
 # Spice words typed as search text. Names never contain them (checked in data/), and a search
 # matches names, so they become a spice filter instead. Mild phrases are checked first:
 # "not spicy" contains "spicy".
@@ -52,7 +60,8 @@ def spice_from_query(query: str) -> tuple[str, int | None, int | None]:
 
 # Words a model may wrongly put in a search's cuisine. A diet is not a cuisine: the user's
 # profile diet already filters every search.
-DIET_WORDS = {"jain", "veg", "vegetarian", "non-veg", "nonveg", "non veg", "eggetarian"}
+DIET_WORDS = {"jain", "veg", "vegetarian", "non-veg", "nonveg", "non veg", "eggetarian", "shakahari",
+              "shakahaari"}
 
 
 class Refused(Exception):
@@ -87,6 +96,7 @@ def normalise_allergens(names) -> list[str]:
 
 def normalise_diet(diet: str) -> str:
     key = diet.strip().lower().replace("-", "").replace("_", "")
+    key = DIET_SYNONYMS.get(key, key)
     if key not in DIETS:
         raise Refused("UNKNOWN_DIET", f"Diet must be one of {sorted(DIETS)}")
     return key
@@ -150,3 +160,62 @@ def distance_km(lat1, lng1, lat2, lng2) -> float:
 
 def eta_minutes(prep_minutes: int, km: float) -> int:
     return math.ceil(prep_minutes + km * 3)  # 3 minutes per km = 20 km/h city traffic
+
+
+# ---------- suggestions for the time of day and the weather ----------
+
+# IST hour windows: [start, end). The rest of the day (23:00 to 06:00) is late night.
+MEALS = [(6, 11, "breakfast"), (11, 16, "lunch"), (16, 19, "snacks"), (19, 23, "dinner")]
+MEAL_LABELS = {"breakfast": "breakfast time", "lunch": "lunch time", "snacks": "snack time",
+               "dinner": "dinner time", "late night": "late night"}
+# Words matched against "<dish name> <restaurant cuisine>", taken from the names in data/.
+MEAL_WORDS = {
+    "breakfast": ["idli", "dosa", "vada", "upma", "paratha", "poha", "south indian"],
+    "lunch": ["thali", "biryani", "rice", "dal", "khichdi", "bowl", "salad"],
+    "snacks": ["chaat", "puri", "pav", "dabeli", "kathi roll", "manchurian", "chikki", "samosa", "street food"],
+    "dinner": ["paneer", "chicken", "curry", "biryani", "rogan josh", "dal makhani", "noodles", "fried rice",
+               "fish", "mutton", "bhature"],
+    "late night": ["kathi roll", "noodles", "fried rice", "biryani", "brownie", "gulab jamun", "pav bhaji",
+                   "manchurian", "desserts"],
+}
+# Rain or cold favours hot food; heat favours cold food. Weather only reorders, never filters.
+WARM_WORDS = ["soup", "vada", "pav bhaji", "bhature", "dosa", "idli sambar", "khichdi", "kathi roll",
+              "fish fry", "curry", "upma", "dabeli", "samosa", "chai"]
+COOL_WORDS = ["salad", "custard", "rasmalai", "chaat", "pani puri", "bhel", "lassi", "kulfi", "juice"]
+RAIN_CODES = set(range(51, 68)) | set(range(80, 83)) | set(range(95, 100))  # WMO weather codes
+WEATHER_WORDS = {"rain": "it's raining", "cold": "it's cold", "hot": "it's hot"}
+
+
+def meal_for(hour: int) -> str:
+    for start, end, meal in MEALS:
+        if start <= hour < end:
+            return meal
+    return "late night"
+
+
+def weather_kind(temperature: float, precipitation: float, code: int) -> str | None:
+    """"rain", "cold", "hot", or None for weather that changes nothing."""
+    if precipitation > 0 or code in RAIN_CODES:
+        return "rain"
+    if temperature < 18:
+        return "cold"
+    if temperature >= 32:
+        return "hot"
+    return None
+
+
+def moment_score(text: str, meal: str, weather: str | None, warm: bool = False) -> int:
+    """How well a dish fits now: 2 for the meal, 1 for the weather (or for "kuch garam")."""
+    text = text.lower()
+    score = 2 if any(word in text for word in MEAL_WORDS[meal]) else 0
+    wants_warm = warm or weather in ("rain", "cold")
+    if (wants_warm and any(w in text for w in WARM_WORDS)) or (weather == "hot" and any(w in text for w in COOL_WORDS)):
+        score += 1
+    return score
+
+
+def moment_reason(now: datetime, meal: str, weather: str | None) -> str:
+    """ "It's 8 PM, dinner time, and it's raining." """
+    hour = now.hour % 12 or 12
+    text = f"It's {hour} {'AM' if now.hour < 12 else 'PM'}, {MEAL_LABELS[meal]}"
+    return text + (f", and {WEATHER_WORDS[weather]}." if weather else ".")

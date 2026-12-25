@@ -105,6 +105,34 @@ class Order(Base):
     cancelled: Mapped[bool] = mapped_column(default=False)
 
 
+class Group(Base):
+    """A group order: friends with the link add dishes; only the host can import and order them."""
+    __tablename__ = "group_orders"
+    code: Mapped[str] = mapped_column(primary_key=True)  # unguessable; the link is /group/<code>
+    host_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    restaurant_id: Mapped[str]
+    expires_at: Mapped[float]
+
+
+class GroupGuest(Base):
+    """Someone who joined with the link. Not a user: the token only works on group routes."""
+    __tablename__ = "group_guests"
+    token: Mapped[str] = mapped_column(primary_key=True)
+    group_code: Mapped[str] = mapped_column(ForeignKey("group_orders.code"), index=True)
+    name: Mapped[str]
+    diet: Mapped[str]
+    allergens: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class GroupItem(Base):
+    __tablename__ = "group_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    group_code: Mapped[str] = mapped_column(ForeignKey("group_orders.code"), index=True)
+    guest_token: Mapped[str] = mapped_column(ForeignKey("group_guests.token"))
+    dish_id: Mapped[str]
+    quantity: Mapped[int]
+
+
 class Audit(Base):
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(primary_key=True)

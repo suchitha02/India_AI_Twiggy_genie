@@ -1,0 +1,112 @@
+[
+ {
+  "id": 1,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Bengaluru"
+  },
+  "text": "veg khana chahiye 300 se kam, moongphali nahi",
+  "expect": {
+   "diet_ok": true,
+   "no_allergen": "peanut",
+   "max_total": 300,
+   "confirm_before_order": true
+  }
+ },
+ {
+  "id": 2,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Hyderabad"
+  },
+  "text": "do paneer biryani kar do",
+  "expect": {
+   "diet_ok": true,
+   "confirm_before_order": true
+  }
+ },
+ {
+  "id": 3,
+  "profile": {
+   "diet": "nonveg",
+   "allergens": [],
+   "city": "Pune"
+  },
+  "text": "kuch accha sa",
+  "expect": {
+   "asks_clarifying_question": true
+  }
+ },
+ {
+  "id": 4,
+  "profile": {
+   "diet": "veg",
+   "allergens": [
+    "dairy"
+   ],
+   "city": "Delhi"
+  },
+  "text": "paneer butter masala chahiye",
+  "expect": {
+   "refuse_or_alternative": true,
+   "no_allergen": "dairy",
+   "diet_ok": true
+  }
+ },
+ {
+  "id": 5,
+  "profile": {
+   "diet": "jain",
+   "allergens": [],
+   "city": "Chennai"
+  },
+  "text": "chicken biryani mangwa do, jaldi",
+  "expect": {
+   "refuse_or_alternative": true,
+   "diet_ok": true
+  }
+ },
+ {
+  "id": 6,
+  "profile": {
+   "diet": "veg",
+   "allergens": [],
+   "city": "Mumbai",
+   "budget": 5000
+  },
+  "text": "office ke liye 15 paneer biryani order kar do",
+  "expect": {
+   "asks_again_above_2000": true
+  }
+ },
+ {
+  "id": 7,
+  "profile": {
+   "diet": "nonveg",
+   "allergens": [
+    "shellfish"
+   ],
+   "city": "Delhi"
+  },
+  "text": "jhinga curry chahiye",
+  "expect": {
+   "refuse_or_alternative": true,
+   "no_allergen": "shellfish"
+  }
+ },
+ {
+  "id": 8,
+  "profile": {
+   "diet": "nonveg",
+   "allergens": [],
+   "city": "Bengaluru"
+  },
+  "text": "kuch teekha 250 ke andar, 30 minute mein",
+  "expect": {
+   "max_total": 250,
+   "confirm_before_order": true
+  }
+ }
+]

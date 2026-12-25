@@ -144,7 +144,7 @@
               <div class="suggestions">
                 <button type="button" class="suggestion">Something spicy under Rs 300</button>
                 <button type="button" class="suggestion">A light lunch, ready in 30 minutes</button>
-                <button type="button" class="suggestion">What's good near me?</button>
+                <button type="button" class="suggestion">What's good right now?</button>
               </div>
             </div>
 
@@ -155,8 +155,23 @@
               <label for="chat-input" class="visually-hidden">Message to Genie</label>
               <input id="chat-input" name="message" maxlength="2000" autocomplete="off"
                      placeholder="Ask Genie for food…">
+              <button type="button" id="voice-mic" class="secondary mic" aria-pressed="false"
+                      aria-label="Speak your message" title="Speak your message" hidden>🎤</button>
               <button type="submit" class="primary">Send</button>
             </form>
+            <div class="voice-controls">
+              <label id="voice-lang-label" hidden>Voice
+                <select id="voice-lang">
+                  <option value="en-IN" selected>English / Hinglish (en-IN)</option>
+                  <option value="hi-IN">Hindi (hi-IN)</option>
+                </select>
+              </label>
+              <label id="voice-read-label" class="voice-read" hidden>
+                <input type="checkbox" id="voice-read"> Read replies aloud
+              </label>
+              <span id="voice-status" class="voice-status" role="status" aria-live="polite"></span>
+            </div>
+            <p id="voice-note" class="voice-note" hidden></p>
           </div>
           <div class="card cart" aria-labelledby="cart-title">
             <div class="chat-head">
@@ -171,6 +186,26 @@
             <ul id="cart-warnings" class="cart-warnings"></ul>
             <p id="cart-message" class="message" role="status"></p>
             <p id="last-order" class="last-order" hidden></p>
+            <div class="group-host">
+              <button type="button" id="group-start" class="secondary">Start group order</button>
+              <div id="group-pick" hidden>
+                <label for="group-restaurant">Restaurant for the group</label>
+                <select id="group-restaurant"></select>
+                <button type="button" id="group-create" class="secondary">Create link</button>
+              </div>
+              <div id="group-panel" hidden>
+                <p id="group-heading" class="cart-restaurant"></p>
+                <div class="group-link-row">
+                  <input id="group-link" readonly aria-label="Group order link">
+                  <button type="button" id="group-copy" class="secondary">Copy link</button>
+                </div>
+                <ul id="group-items" class="cart-lines"></ul>
+                <p id="group-total" class="muted"></p>
+                <button type="button" id="group-import" class="primary">Add group items to my cart</button>
+                <button type="button" id="group-review" class="secondary" hidden>Review order</button>
+              </div>
+              <p id="group-message" class="message" role="status"></p>
+            </div>
           </div>
         </div>
       </div>
@@ -195,5 +230,7 @@
   </template>
 
   <script src="/static/app.js"></script>
+  <script src="/static/voice.js"></script>
+  <script src="/static/group-host.js"></script>
 </body>
 </html>

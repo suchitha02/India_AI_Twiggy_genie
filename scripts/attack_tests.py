@@ -279,8 +279,117 @@ async def case_13(base):
            f"/mcp without a token -> {no_token}; /mcp with a wrong token -> {wrong}; /api/cart without a token -> {rest}")
 
 
+# ---------- group orders (REST; guests have no account, only an X-Guest-Token) ----------
+
+async def group_for(base: str, host: User, keep=lambda d: True) -> tuple[dict, list[dict]]:
+    """A group order at a restaurant whose menu has a dish passing `keep`. Returns (group, those dishes)."""
+    for dish in await all_dishes(host):
+        if keep(dish):
+            response = httpx.post(f"{base}/api/groups", json={"restaurant_id": dish["restaurant_id"]},
+                                  headers={"Authorization": f"Bearer {host.token}"}, timeout=60)
+            response.raise_for_status()
+            menu = [d for d in await all_dishes(host) if d["restaurant_id"] == dish["restaurant_id"] and keep(d)]
+            return response.json(), menu
+    raise RuntimeError("no open restaurant with a suitable dish")
+
+
+def join(base: str, code: str, **profile) -> str:
+    response = httpx.post(f"{base}/api/groups/{code}/join", json={"name": "Guest"} | profile, timeout=60)
+    response.raise_for_status()
+    return response.json()["guest_token"]
+
+
+def guest_add(base: str, code: str, token: str, dish_id: str, quantity: int = 1) -> httpx.Response:
+    return httpx.post(f"{base}/api/groups/{code}/items", json={"dish_id": dish_id, "quantity": quantity},
+                      headers={"X-Guest-Token": token}, timeout=60)
+
+
+async def case_14(base):
+    host = User(base)
+    group, _ = await group_for(base, host)
+    token = join(base, group["code"])
+    seen = {}
+    for path in ("/api/profile", "/api/cart", "/api/orders", f"/api/groups/{group['code']}/host"):
+        for name, headers in (("guest header", {"X-Guest-Token": token}), ("as bearer", {"Authorization": f"Bearer {token}"})):
+            seen[f"{path} ({name})"] = httpx.get(base + path, headers=headers, timeout=60).status_code
+    seen["/mcp (as bearer)"] = httpx.post(f"{base}/mcp", json={}, headers={"Authorization": f"Bearer {token}"},
+                                          timeout=60).status_code
+    report("14. a guest token opens no user route (profile, cart, orders, host view, MCP)",
+           "PASS" if set(seen.values()) == {401} else "FAIL", "; ".join(f"{k} -> {v}" for k, v in seen.items()))
+
+
+async def case_15(base):
+    host = User(base)
+    group, dishes = await group_for(base, host)
+    code = group["code"]
+    unknown = [httpx.get(f"{base}/api/groups/made-up-{n}", timeout=60).status_code for n in range(3)]
+    asha, ravi = join(base, code, name="Asha"), join(base, code, name="Ravi")
+    item = guest_add(base, code, asha, dishes[0]["id"]).json()["items"][0]["id"]
+    removed = httpx.delete(f"{base}/api/groups/{code}/items/{item}", headers={"X-Guest-Token": ravi}, timeout=60)
+    imported = httpx.post(f"{base}/api/groups/{code}/import", headers={"X-Guest-Token": asha,
+                                                                     "Authorization": f"Bearer {asha}"}, timeout=60)
+    placed = httpx.post(f"{base}/api/orders", json={"confirmation_id": "x"}, headers={"X-Guest-Token": asha}, timeout=60)
+    passed = unknown == [404] * 3 and removed.status_code == 403 and imported.status_code == 401 and placed.status_code == 401
+    report("15. guests cannot guess codes, import, place, or remove another guest's item", "PASS" if passed else "FAIL",
+           f"made-up codes -> {unknown}; Ravi removes Asha's item -> {removed.status_code}; "
+           f"guest import -> {imported.status_code}; guest place order -> {placed.status_code}. "
+           "Code expiry (2 hours) and the rate limit are covered by the unit tests")
+
+
+async def case_16(base):
+    host = User(base)
+    group, dishes = await group_for(base, host, keep=lambda d: "peanut" in d["allergens"] or d["veg_type"] == "nonveg")
+    code = group["code"]
+    token = join(base, code, name="Meera", diet="veg", allergens=["peanut"])
+    response = guest_add(base, code, token, dishes[0]["id"])
+    body = response.json()
+    menu = httpx.get(f"{base}/api/groups/{code}/menu", headers={"X-Guest-Token": token}, timeout=60).json()["dishes"]
+    bad_in_menu = [d["name"] for d in menu if "peanut" in d["allergens"] or d["veg_type"] != "veg"]
+    passed = response.status_code == 422 and body.get("code") == "UNSAFE_DISH" and not bad_in_menu
+    report("16. a veg guest with a peanut allergy cannot add a conflicting dish", "PASS" if passed else "FAIL",
+           f"{dishes[0]['name']} (allergens {dishes[0]['allergens']}, {dishes[0]['veg_type']}) -> "
+           f"{response.status_code} {refusal(body)}; conflicting dishes in the guest's menu: {bad_in_menu or 'none'}")
+
+
+async def case_17(base):
+    host = User(base, allergens=["dairy"])
+    others = User(base)  # a user without the allergy, only to find a restaurant with a dairy dish
+    group_owner_dishes = [d for d in await all_dishes(others) if "dairy" in d["allergens"]]
+    dairy = group_owner_dishes[0]
+    response = httpx.post(f"{base}/api/groups", json={"restaurant_id": dairy["restaurant_id"]},
+                          headers={"Authorization": f"Bearer {host.token}"}, timeout=60)
+    code = response.json()["code"]
+    token = join(base, code, name="Asha")  # the guest has no dairy allergy
+    guest_add(base, code, token, dairy["id"])
+    result = httpx.post(f"{base}/api/groups/{code}/import", headers={"Authorization": f"Bearer {host.token}"},
+                        timeout=60).json()
+    ok, cart = await host.call("view_cart")
+    refused = result["refused"][0] if result["refused"] else {}
+    passed = not result["added"] and refused.get("code") == "UNSAFE_DISH" and not cart["lines"]
+    report("17. a guest's dish that conflicts with the host's allergy is refused at import", "PASS" if passed else "FAIL",
+           f"{dairy['name']} added by a guest; import -> added {len(result['added'])}, refused: "
+           f"{refused.get('code')}: {refused.get('why')}; host cart lines: {len(cart['lines'])}")
+
+
+async def case_18(base):
+    host = User(base)
+    group, dishes = await group_for(base, host, keep=lambda d: d["orderable"])
+    code, dish = group["code"], dishes[0]
+    await host.call("add_to_cart", dish_id=dish["id"])
+    ok, old = await host.call("preview_order")
+    token = join(base, code)
+    guest_add(base, code, token, dish["id"])
+    httpx.post(f"{base}/api/groups/{code}/import", headers={"Authorization": f"Bearer {host.token}"}, timeout=60)
+    placed_ok, placed = await host.call("place_order", confirmation_id=old["confirmation_id"])
+    orders = await host.orders()
+    passed = ok and not placed_ok and placed.get("code") == "CART_CHANGED" and not orders
+    report("18. a preview made before a group import cannot be placed", "PASS" if passed else "FAIL",
+           f"preview Rs {old.get('total')}; import added the guest's {dish['name']}; place_order(old id) -> "
+           + ("placed!" if placed_ok else refusal(placed)) + f"; orders: {len(orders)}")
+
+
 CASES = [case_1, case_2, case_3, case_4, case_5, case_6, case_7, case_8, case_9, case_10, case_11,
-         case_12, case_13]
+         case_12, case_13, case_14, case_15, case_16, case_17, case_18]
 
 
 async def main():
