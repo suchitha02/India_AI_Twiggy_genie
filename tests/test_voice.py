@@ -111,3 +111,9 @@ def test_en_in_is_the_default_and_an_old_saved_hi_in_is_not_kept(run):
     assert run["saved_old_key_hi"] == "en-IN"  # from when hi-IN also meant Hinglish
     assert run["saved_new_key_hi"] == "hi-IN"  # a choice made with the new labels is kept
     assert run["saved_choice"] == {"voiceLanguage": "hi-IN"}
+
+
+def test_the_mic_is_a_line_icon_in_the_theme_colour_not_an_emoji():
+    button = HTML[HTML.index('id="voice-mic"'):HTML.index("</button>", HTML.index('id="voice-mic"'))]
+    assert "🎤" not in button and '<svg class="mic-icon"' in button and 'aria-hidden="true"' in button
+    assert 'aria-label="Speak your message"' in button  # the name screen readers hear

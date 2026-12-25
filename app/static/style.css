@@ -375,7 +375,11 @@ p { margin: 0 0 0.75rem; }
 .chat-form { display: flex; gap: 0.6rem; align-items: center; }
 .chat-form input { flex: 1; margin: 0; min-width: 0; }
 .chat-form input:disabled { background: var(--cream); }
-.chat-form .mic { min-width: 44px; min-height: 44px; padding: 0.3rem 0.6rem; font-size: 1.1rem; }
+.chat-form .mic { min-width: 44px; min-height: 44px; padding: 0.3rem 0.6rem; display: inline-flex;
+  align-items: center; justify-content: center; }
+/* A line drawing in the button's text colour: brown, white while listening. */
+.mic-icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2;
+  stroke-linecap: round; stroke-linejoin: round; }
 .chat-form .mic.listening { background: var(--tomato); color: var(--white); }
 .voice-controls { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; margin-top: 0.5rem;
   font-size: 0.9rem; color: var(--brown-soft); }
