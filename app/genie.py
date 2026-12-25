@@ -83,6 +83,10 @@ NOT_AFTER = {"under", "below", "within", "upto", "to", "max", "maximum", "than",
 NOT_BEFORE = {"minutes", "minute", "mins", "min", "hours", "hour", "hrs", "km", "kms", "rupees", "rs",
               "inr", "stars", "star", "rating", "rated", "people", "persons", "pm", "am", "more",
               "restaurants", "places", "options", "or", "and", "to"}
+# The model's reply promises dishes ("here are some other options:", "a few alternatives").
+# A question ("would you like other options?") is not a promise.
+PROMISES_OPTIONS = re.compile(r"\b(?:other|more|some|few|following)\s+(?:options|choices)\b"
+                              r"|\bother dishes\b|\balternatives?\b", re.IGNORECASE)
 LIMIT_TOOLS = {"add_to_cart", "preview_order"}  # code gives these the limit the user stated
 PREVIEW_REPLY = "Here is your order preview."
 REVIEW_REPLY = "Here is your updated order preview."
@@ -144,6 +148,7 @@ class Conversation:
     preview_number: int = 0  # counts previews shown; a Confirm button names the one it belongs to
     cart_names: set = field(default_factory=set)  # dish names in the cart, as a tool last showed it
     stated_limit: int | None = None  # the latest price limit the user said in this chat
+    last_search: list = field(default_factory=list)  # dish ids of the latest search, in its order
     quantity: int = 1  # how many the current request asks for; a picked option is added this many times
 
 
@@ -568,6 +573,9 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             clean = remove_unshown_dishes(remove_dish_ids(remove_ui_talk(said)), convo, options)
             if clean != said:  # keep the history free of it too
                 reply["text"], reply["raw"] = clean, None
+            if not options and promises_options(reply["text"]):
+                # The model said it shows dishes but did not: code shows them, or says none matched.
+                return _promised_options(convo, reply, trace)
             if not reply["text"]:
                 reply["text"] = ("Here are some options." if options else
                                  "Would you like me to show you some options?" if said.strip() else
@@ -623,6 +631,36 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             convo.messages.append({"role": "model", "text": text})
             return _finish(convo, text, None, None, trace)
     return _out_of_steps(convo, trace, preview, options)
+
+
+def promises_options(text: str) -> bool:
+    return bool(PROMISES_OPTIONS.search(text)) and not text.rstrip().endswith("?")
+
+
+def _promised_options(convo: Conversation, reply: dict, trace: list) -> dict:
+    """The model promised alternatives without showing any. Code shows up to three dishes
+    from the latest search, as usual option rows; with none, it says so and offers one change."""
+    picks = []
+    names = {_base(convo.found[d]["name"]) for d in convo.shown if d in convo.found}  # offered before
+    for dish_id in convo.last_search:
+        dish = convo.found[dish_id]
+        if dish_id in convo.shown or not dish.get("orderable", True) or _base(dish["name"]) in names:
+            continue  # shown before, cannot be ordered, or a dish already offered (in any size)
+        picks.append(dish | {"quantity": convo.quantity})
+        names.add(_base(dish["name"]))
+        if len(picks) == 3:
+            break
+    if not picks:
+        searched = _searched(trace)
+        text = (f"Nothing matched your search for {searched}. " if searched else "Nothing matched your search. ")
+        text += "Would you like to try a different cuisine?"
+        reply["text"], reply["raw"] = text, None
+        return _finish(convo, text, None, None, trace)
+    trace.append({"tool": "show_options", "args": {"dish_ids": [d["id"] for d in picks]}, "ok": True,
+                  "result": {"shown": len(picks)}, "by": "code"})
+    text = reply["text"]
+    reply["text"], reply["raw"] = f"{text}\n{format_options(picks)}", None  # the model sees the list next turn
+    return _finish(convo, text, None, picks, trace)
 
 
 def _out_of_steps(convo: Conversation, trace: list, preview: dict | None, options: list | None) -> dict:
@@ -696,6 +734,7 @@ def _short_search(result: dict) -> dict:
 
 def _remember_found(convo: Conversation, result: dict, args: dict):
     """Keep each dish from a search, with its restaurant and the allergies searched for."""
+    convo.last_search = [d["id"] for r in result["restaurants"] for d in r["dishes"]]
     for restaurant in result["restaurants"]:
         for dish in restaurant["dishes"]:
             convo.found[dish["id"]] = dish | {"restaurant_name": restaurant["name"],
