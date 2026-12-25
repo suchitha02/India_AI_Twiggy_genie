@@ -94,6 +94,7 @@ class PlaceResult(BaseModel):
     total: int
     confirmation_id: str
     eta_minutes: int | None = None  # set once placed
+    why: str | None = None  # confirm_again: e.g. "above your saved budget of Rs 400 and above Rs 2000"
     message: str
 
 

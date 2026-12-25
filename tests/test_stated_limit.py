@@ -174,16 +174,19 @@ def test_the_page_forgets_the_limit_on_new_chat_and_on_load():
 
 # ---------- the receipt: the lower of the budget and the stated limit ----------
 
-def test_the_receipt_uses_the_lower_of_budget_and_stated_limit():
+def test_a_stated_limit_above_the_budget_is_the_hard_limit():
+    """Budget Rs 120, the user says under 150: above 150 is refused (the budget only asks again)."""
     user_id, _ = new_user(budget=120)
-    dish = dish_between(user_id, 120, 150)
-    service.add_to_cart(user_id, dish["id"])
+    dish = dish_between(user_id, 0, 120)
+    quantity = 150 // dish["price"] + 1  # enough of them to pass Rs 150
+    service.add_to_cart(user_id, dish["id"], quantity=quantity)
     with pytest.raises(Exception) as refused:
         service.preview_order(user_id, max_total=150)
     assert refused.value.code == "OVER_LIMIT"
+    assert refused.value.details["limit"] == 150 and refused.value.details["limit_source"] == "stated"
     limit = next(item for item in refused.value.details["safety_checks"] if item["check"] == "limit")
     assert limit == {"check": "limit", "status": "fail",
-                     "why": f"Rs {dish['price']} is above your budget of Rs 120 (you said under Rs 150)"}
+                     "why": f"Rs {quantity * dish['price']} is above your limit (you said under Rs 150)"}
 
 
 def test_within_the_stated_limit_the_receipt_says_so():
@@ -196,17 +199,16 @@ def test_within_the_stated_limit_the_receipt_says_so():
     assert limit["why"] == f"Rs {dish['price']} is within your limit (you said under Rs 150)"
 
 
-def test_mcp_clients_that_never_state_a_limit_are_unaffected():
-    """No stated limit: the profile budget only warns, as before."""
-    user_id, _ = new_user(budget=100)
+def test_without_a_stated_limit_the_receipt_names_the_saved_budget():
+    """An MCP client that never states a limit: within the saved budget the Limit row passes."""
+    user_id, _ = new_user(budget=1000)
     dish = dish_between(user_id, 150, 300)
     service.add_to_cart(user_id, dish["id"])
     preview = service.preview_order(user_id)
     limit = next(item for item in preview["safety_checks"] if item["check"] == "limit")
-    assert limit["status"] == "pass" and limit["why"].startswith("No limit set")
-    assert f"Rs {dish['price']} is above your usual budget of Rs 100" in preview["warnings"]
-    order = service.place_order(user_id, preview["confirmation_id"])
-    assert order["order_id"]
+    assert limit == {"check": "limit", "status": "pass",
+                     "why": f"Rs {dish['price']} is within your saved budget of Rs 1000"}
+    assert service.place_order(user_id, preview["confirmation_id"])["order_id"]
 
 
 def test_the_model_is_told_never_to_raise_the_limit_itself():

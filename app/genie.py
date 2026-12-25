@@ -686,7 +686,7 @@ async def _confirm(client, convo: Conversation, preview: dict, text: str, trace:
     elif result["status"] == "confirm_again":
         # Show the same preview again, now carrying the new id the server gave for the second yes.
         show_again = preview | {"confirmation_id": result["confirmation_id"]}
-        reply = f"This order is Rs {result['total']}, above Rs 2000. Please check it once more."
+        reply = f"This order is Rs {result['total']}, {result['why']}. Please check it once more."
     else:
         reply = (f"Order {result['order_id']} placed. Total Rs {result['total']}. "
                  f"About {result['eta_minutes']} minutes.")

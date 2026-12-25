@@ -142,7 +142,7 @@ def test_simultaneous_calls_make_one_order(make_user):
 
 
 def test_above_2000_needs_a_second_yes(make_user):
-    user = make_user()
+    user = make_user(budget=5000)  # above every cart here, so only the Rs 2000 rule can ask for a second yes
     cid = order(user, "D0001", 10)
     first = service.place_order(user, cid)
     assert first["status"] == "confirm_again" and first["order_id"] is None

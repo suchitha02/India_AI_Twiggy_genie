@@ -210,35 +210,50 @@ def add_to_cart(user_id: int, dish_id: str, quantity=1, exclude_allergens=None, 
         _check_dish(dish, user, _excluded(user, cart.extra_allergens))
         if cart.items and cart.restaurant_id != restaurant.id:
             raise Refused("OTHER_RESTAURANT", "Cart has items from another restaurant. Clear it first.")
+        if cart.max_total is not None and dish.price > cart.max_total:  # this dish alone is too much
+            total = _view(s, cart, user)["total"] + dish.price * quantity
+            raise Refused("OVER_LIMIT", f"{dish.name} costs Rs {dish.price}, above {_stated_words(cart)}",
+                          **_limit_details(cart, total))
         cart.restaurant_id = restaurant.id
         cart.items = cart.items | {dish_id: cart.items.get(dish_id, 0) + quantity}
         cart.version += 1
         return _checked_view(s, cart, user)
 
 
-def _effective_limit(user: User, cart: Cart) -> int | None:
-    """The cart total may not go above this: the limit the user stated (max_total), or their
-    profile budget if that is lower. With no stated limit there is none: the budget only warns."""
-    if cart.max_total is None:
-        return None
-    return min(cart.max_total, user.budget)
+def _stated_words(cart: Cart) -> str:
+    return f"your limit (you said under Rs {cart.max_total})"
 
 
 def _limit_words(user: User, cart: Cart) -> str:
-    """The limit in words, saying where it came from."""
-    limit = _effective_limit(user, cart)
-    if limit == cart.max_total:
-        return f"your limit (you said under Rs {limit})"
-    return f"your budget of Rs {limit} (you said under Rs {cart.max_total})"
+    """The lower of the two limits, in words: the one the receipt says the total is within."""
+    if cart.max_total is not None and cart.max_total <= user.budget:
+        return _stated_words(cart)
+    return f"your saved budget of Rs {user.budget}"
+
+
+def _limit_details(cart: Cart, total: int) -> dict:
+    """The numbers a client needs to explain an OVER_LIMIT refusal. Only a stated limit refuses."""
+    return {"total": total, "limit": cart.max_total, "limit_text": _stated_words(cart),
+            "limit_source": "stated"}
+
+
+def _second_yes_reasons(user: User, total: int) -> list[str]:
+    """Why this total needs a second yes: above the saved budget, above Rs 2000, or both."""
+    reasons = []
+    if total > user.budget:
+        reasons.append(f"above your saved budget of Rs {user.budget}")
+    if total > HIGH_VALUE:
+        reasons.append(f"above Rs {HIGH_VALUE}")
+    return reasons
 
 
 def _checked_view(s, cart: Cart, user: User) -> dict:
-    """Refuse a change that breaks the stated limit (the transaction is rolled back)."""
+    """Refuse a change that breaks a limit the user stated (the transaction is rolled back).
+    The saved budget never refuses: above it, placing the order needs a second yes."""
     view = _view(s, cart, user)
-    limit = _effective_limit(user, cart)
-    if limit is not None and view["total"] > limit:
-        raise Refused("OVER_LIMIT", f"Total would be Rs {view['total']}, above {_limit_words(user, cart)}",
-                      total=view["total"], limit=limit, limit_text=_limit_words(user, cart))
+    if cart.max_total is not None and view["total"] > cart.max_total:
+        raise Refused("OVER_LIMIT", f"Total would be Rs {view['total']}, above {_stated_words(cart)}",
+                      **_limit_details(cart, view["total"]))
     return view
 
 
@@ -347,7 +362,7 @@ def _safety_checks(s, user: User, cart: Cart) -> tuple[list[dict], dict, int]:
     hits = [f"{d.name} contains {', '.join(f'{a} ({source(a)})' for a in found)}" for d, found in hits if found]
     named = [f"{a} ({source(a)})" for a in sorted(profile | said)]
     off_diet = [d.name for d in dishes if not rules.diet_allows(user.diet, d.veg_type, d.jain_friendly)]
-    total, limit = view["total"], _effective_limit(user, cart)
+    total, reasons = view["total"], _second_yes_reasons(user, view["total"])
     return [
         _check("delivery_area", restaurant.city == user.city,
                f"{restaurant.name} is in {restaurant.city}" + ("" if restaurant.city == user.city
@@ -363,15 +378,22 @@ def _safety_checks(s, user: User, cart: Cart) -> tuple[list[dict], dict, int]:
         _check("diet", not off_diet,
                f"{', '.join(off_diet)} not allowed on a {user.diet} diet" if off_diet else
                f"All {count} allowed on a {user.diet} diet"),
-        _check("limit", limit is None or total <= limit,
-               f"No limit set for this order (usual budget Rs {user.budget})" if limit is None else
-               f"Rs {total} is within {_limit_words(user, cart)}" if total <= limit else
-               f"Rs {total} is above {_limit_words(user, cart)}"),
+        _limit_check(user, cart, total),
         _info("eta", f"About {eta} minutes to {user.address}"),
-        _info("second_yes", f"Rs {total} is above Rs {HIGH_VALUE}: a second yes will be needed"
-              if total > HIGH_VALUE else f"Rs {total}: one yes is enough"),
+        _info("second_yes", f"Rs {total} is {' and '.join(reasons)}: a second yes will be needed"
+              if reasons else f"Rs {total}: one yes is enough"),
         _info("cross_contamination", "Kitchen cross-contamination can't be verified from ingredient data."),
     ], view, eta
+
+
+def _limit_check(user: User, cart: Cart, total: int) -> dict:
+    """A stated limit is hard (fail). Above the saved budget is only "info": a second yes."""
+    if cart.max_total is not None and total > cart.max_total:
+        return _check("limit", False, f"Rs {total} is above {_stated_words(cart)}")
+    if total > user.budget:
+        return _info("limit", f"Rs {total} is above your saved budget of Rs {user.budget}: "
+                              "a second yes will be needed")
+    return _check("limit", True, f"Rs {total} is within {_limit_words(user, cart)}")
 
 
 def _validate(s, user: User, cart: Cart) -> tuple[dict, int, list[dict]]:
@@ -382,10 +404,7 @@ def _validate(s, user: User, cart: Cart) -> tuple[dict, int, list[dict]]:
     checks, view, eta = _safety_checks(s, user, cart)
     for item in checks:
         if item["status"] == "fail":
-            extra = {}
-            if item["check"] == "limit":
-                extra = {"total": view["total"], "limit": _effective_limit(user, cart),
-                         "limit_text": _limit_words(user, cart)}
+            extra = _limit_details(cart, view["total"]) if item["check"] == "limit" else {}
             raise Refused(REFUSAL_CODES[item["check"]], item["why"], safety_checks=checks, **extra)
     return view, eta, checks
 
@@ -407,9 +426,10 @@ def preview_order(user_id: int, exclude_allergens=None, max_total=None) -> dict:
         return view | {
             "confirmation_id": _new_confirmation(s, user_id, cart, view["total"], False),
             "expires_in_seconds": CONFIRM_SECONDS, "eta_minutes": eta, "safety_checks": checks,
-            "needs_second_confirmation": view["total"] > HIGH_VALUE,
-            # The receipt's second_yes item says this already, so the preview does not repeat it.
-            "warnings": [w for w in view["warnings"] if w != HIGH_VALUE_WARNING],
+            "needs_second_confirmation": bool(_second_yes_reasons(user, view["total"])),
+            # The cart's two warnings (above the budget, above Rs 2000) are said by the receipt's
+            # limit and second_yes items, so the preview does not repeat them.
+            "warnings": [],
         }
 
 
@@ -442,10 +462,12 @@ def place_order(user_id: int, confirmation_id: str) -> dict:
                 return _placed(existing)
             raise Refused("CONFIRMATION_USED", "This confirmation id was already used")
 
-        if view["total"] > HIGH_VALUE and not confirmation.high_value_ok:
-            return {"status": "confirm_again", "order_id": None, "total": view["total"],
+        # high_value_ok marks an id given for the second yes (above the budget or Rs 2000).
+        reasons = " and ".join(_second_yes_reasons(user, view["total"]))
+        if reasons and not confirmation.high_value_ok:
+            return {"status": "confirm_again", "order_id": None, "total": view["total"], "why": reasons,
                     "confirmation_id": _new_confirmation(s, user_id, cart, view["total"], True),
-                    "message": f"Order is Rs {view['total']}, above Rs {HIGH_VALUE}. Ask the user "
+                    "message": f"Order is Rs {view['total']}, {reasons}. Ask the user "
                                "again. Only after a new yes, call place_order with this new id."}
 
         order = Order(id="TW" + secrets.token_hex(5).upper(), user_id=user_id,

@@ -45,7 +45,7 @@ def genie_uses_test_server(base_url, monkeypatch):
 def person():
     """A new user: returns (user_id, token)."""
     def make():
-        token = auth.create_user(dict(diet="nonveg", allergens=[], city="Bengaluru", budget=500))
+        token = auth.create_user(dict(diet="nonveg", allergens=[], city="Bengaluru", budget=5000))  # above every cart here, so only the Rs 2000 rule can ask for a second yes
         return auth.user_id_for(f"Bearer {token}"), token
     return make
 

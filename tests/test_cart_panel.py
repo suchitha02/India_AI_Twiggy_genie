@@ -48,7 +48,8 @@ def test_the_panel_reads_and_changes_the_cart(base_url, user):
     assert plus.status_code == 422
     assert plus.json() | {"message": ""} == {"code": "OVER_LIMIT", "message": "",
                                              "total": 3 * dish["price"], "limit": 600,
-                                             "limit_text": "your limit (you said under Rs 600)"}
+                                             "limit_text": "your limit (you said under Rs 600)",
+                                             "limit_source": "stated"}
     assert service.view_cart(user_id)["lines"][0]["quantity"] == 2
 
     minus = httpx.patch(f"{base_url}/api/cart/items/{dish['id']}", headers=headers, json={"quantity": 1})

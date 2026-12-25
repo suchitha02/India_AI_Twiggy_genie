@@ -105,7 +105,8 @@ def test_over_limit_refusal_carries_the_numbers(who):
         service.add_to_cart(user_id, other["id"])
     assert refused.value.code == "OVER_LIMIT"
     assert refused.value.details == {"total": 2 * dish["price"] + other["price"], "limit": 600,
-                                     "limit_text": "your limit (you said under Rs 600)"}
+                                     "limit_text": "your limit (you said under Rs 600)",
+                                     "limit_source": "stated"}
 
 
 # ---------- 2. the model's text offers only dishes code has shown ----------

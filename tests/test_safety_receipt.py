@@ -133,7 +133,7 @@ def test_other_city_fails_only_delivery_area(make_user):
 
 
 def test_above_2000_says_a_second_yes_is_needed_but_does_not_fail(make_user):
-    user = make_user()
+    user = make_user(budget=5000)  # above every cart here, so only the Rs 2000 rule can ask for a second yes
     service.add_to_cart(user, "D0001", 7)  # Rs 343 x 7 = Rs 2401
     preview = service.preview_order(user)
     assert statuses(preview["safety_checks"]) == ALL_PASS
@@ -299,7 +299,7 @@ def test_cross_contamination_is_an_info_item_and_notice_is_gone(make_user):
 
 
 def test_the_rs_2000_line_shows_once_in_the_preview_but_stays_on_the_cart(make_user):
-    user = make_user()
+    user = make_user(budget=5000)  # above every cart here, so only the Rs 2000 rule can ask for a second yes
     service.add_to_cart(user, "D0001", 7)  # Rs 2401
     preview = service.preview_order(user)
     assert service.HIGH_VALUE_WARNING not in preview["warnings"]
