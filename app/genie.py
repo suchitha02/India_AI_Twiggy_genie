@@ -69,6 +69,20 @@ PRICE = re.compile(
     r"(?P<after>\s*(?:rupees|rs\b|inr\b))?"
     r"(?P<less>\s+or\s+(?:less|below|under))?"
     r"(?P<unit>\s*(?:minutes?|mins?|hours?|hrs?|km|people|persons|plates?)\b)?", re.IGNORECASE)
+# How many of a dish a request asks for: "10 paneer biryanis", "two dosas", "biryani for two".
+# A number counts only right before a food word, or after "for"; prices, times, distances
+# and ratings ("under 300", "in 30 minutes", "4 stars") do not.
+COUNT_WORDS = {w: n for n, w in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty".split(), 1)}
+COUNT = rf"(?P<n>\d+|{'|'.join(COUNT_WORDS)})"
+COUNT_BEFORE_FOOD = re.compile(rf"\b(?P<before>\w+\s+)?{COUNT}\s+(?P<after>[a-z]+)")
+COUNT_FOR = re.compile(rf"\bfor\s+{COUNT}(?:\s+(?:people|persons|of us))?(?P<after>\s+[a-z]+)?\b")
+NOT_AFTER = {"under", "below", "within", "upto", "to", "max", "maximum", "than", "most", "rs", "inr",
+             "budget", "is", "of", "rated", "rating", "top", "option", "number", "in", "at", "about"}
+NOT_BEFORE = {"minutes", "minute", "mins", "min", "hours", "hour", "hrs", "km", "kms", "rupees", "rs",
+              "inr", "stars", "star", "rating", "rated", "people", "persons", "pm", "am", "more",
+              "restaurants", "places", "options", "or", "and", "to"}
 LIMIT_TOOLS = {"add_to_cart", "preview_order"}  # code gives these the limit the user stated
 PREVIEW_REPLY = "Here is your order preview."
 REVIEW_REPLY = "Here is your updated order preview."
@@ -130,6 +144,7 @@ class Conversation:
     preview_number: int = 0  # counts previews shown; a Confirm button names the one it belongs to
     cart_names: set = field(default_factory=set)  # dish names in the cart, as a tool last showed it
     stated_limit: int | None = None  # the latest price limit the user said in this chat
+    quantity: int = 1  # how many the current request asks for; a picked option is added this many times
 
 
 # Keyed by (user_id, conversation_id): a user can only ever reach their own conversations.
@@ -213,6 +228,25 @@ def stated_limit(text: str) -> int | None:
         if marked and not match.group("unit"):
             found = int(match.group("n").replace(",", ""))
     return found
+
+
+def request_quantity(text: str) -> int | None:
+    """How many the request asks for ("10 paneer biryanis", "two dosas", "for two"), or None
+    when no number clearly is a quantity, or when two different ones could be."""
+    words = " ".join(re.sub(r"[^\w\s₹]", " ", text.lower()).split())
+    found = set()
+    for match in COUNT_BEFORE_FOOD.finditer(words):
+        before = (match.group("before") or "").strip()
+        if before not in NOT_AFTER and before != "for" and match.group("after") not in NOT_BEFORE:
+            found.add(match.group("n"))
+    for match in COUNT_FOR.finditer(words):
+        if (match.group("after") or "").strip() not in NOT_BEFORE:
+            found.add(match.group("n"))
+    numbers = {int(n) if n.isdigit() else COUNT_WORDS[n] for n in found}
+    if len(numbers) != 1:
+        return None
+    number = numbers.pop()
+    return number if 1 <= number <= 20 else None
 
 
 def _with_limit(convo: "Conversation", tool: str, args: dict) -> dict:
@@ -357,6 +391,18 @@ async def call_tool(client, name: str, args: dict) -> tuple[bool, dict]:
     return True, result.structured_content
 
 
+def _remember_quantity(convo: Conversation, text: str, after_list_or_preview: bool):
+    """A new request sets how many to add for a pick. A pick, a yes and "make it two" are
+    not new requests. A message with no clear quantity right after options or a preview is a
+    new request for one; after a question ("you pick, anything is fine") it keeps the number."""
+    if pick_number(text) or is_yes(text) or quantity_only(text):
+        return
+    if (number := request_quantity(text)) is not None:
+        convo.quantity = number
+    elif after_list_or_preview:
+        convo.quantity = 1
+
+
 async def chat(user_id: int, token: str, conversation_id: str, text: str, model=None,
                on_tool=None) -> dict:
     """One user message in, one Genie reply out. `model` is replaceable for tests, and
@@ -371,6 +417,7 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
     trace = Trace(on_tool)
     if (limit := stated_limit(text)) is not None:
         convo.stated_limit = limit  # the latest number said replaces the last, higher or lower
+    _remember_quantity(convo, text, bool(options_shown or preview_shown))
     try:
         async with mcp_client(token) as client:
             if preview_shown and is_yes(text):
@@ -436,7 +483,7 @@ async def _code_preview(client, convo: "Conversation", trace: list) -> tuple[dic
 async def _add_pick(client, dish: dict, trace: list, convo: "Conversation") -> tuple[bool, dict]:
     """The user picked an option. Our code adds exactly that dish.
     Returns (ok, refusal); refusal is {} when it was added."""
-    args = {"dish_id": dish["id"], "quantity": 1}
+    args = {"dish_id": dish["id"], "quantity": dish.get("quantity", 1)}  # as many as the request asked
     if dish["exclude_allergens"]:  # allergies the user gave for the search that found it
         args["exclude_allergens"] = dish["exclude_allergens"]
     args = _with_limit(convo, "add_to_cart", args)
@@ -447,7 +494,7 @@ async def _add_pick(client, dish: dict, trace: list, convo: "Conversation") -> t
 
 def _pick_note(text: str, dish: dict, number: int) -> tuple[str, str]:
     """The user's message with a note telling the model our code added the pick, and its id."""
-    return (f"{text} [Genie already added option {number}, {dish['name']} ({dish['id']}), "
+    return (f"{text} [Genie already added option {number}, {dish.get('quantity', 1)} x {dish['name']} ({dish['id']}), "
             "to the cart: do not add it again. Call preview_order.]"), dish["id"]
 
 
@@ -537,7 +584,8 @@ async def _run_model(client, convo: Conversation, text: str, trace: list, model,
             elif call["name"] == "show_options":
                 ok, result = _check_options(convo, call["args"].get("dish_ids") or [])
                 if ok:
-                    options = [convo.found[dish_id] for dish_id in call["args"]["dish_ids"]]
+                    options = [convo.found[dish_id] | {"quantity": convo.quantity}  # for a later pick
+                               for dish_id in call["args"]["dish_ids"]]
             elif call["name"] in allowed:
                 call["args"] = _with_limit(convo, call["name"], call["args"])  # what was really sent
                 ok, result = await call_tool(client, call["name"], call["args"])
@@ -695,6 +743,7 @@ async def _confirm(client, convo: Conversation, preview: dict, text: str, trace:
     answer = _finish(convo, reply, show_again, None, trace)
     if ok and result["status"] == "placed":
         answer["order_id"] = result["order_id"]  # the page tracks this order live
+        convo.quantity = 1  # the request is done; the next one starts again from one
     return answer
 
 
