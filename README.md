@@ -2,6 +2,10 @@
 
 Food ordering for any MCP client, with allergy, diet and budget rules enforced in code.
 
+- Live: https://twiggy-genie-klng.onrender.com (web app; MCP endpoint at `/mcp`)
+- Architecture, data model and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Test logins: see [Test logins](#test-logins). Evaluation: see [Evaluation results](#evaluation-results)
+
 ## Run it
 
 ```bash
@@ -41,7 +45,7 @@ Environment variables (set them in the host's dashboard; never commit `.env`):
 | --- | --- | --- |
 | `DATABASE_URL` | Yes in production | Postgres URL; `postgres://` and `postgresql://` both work. Unset: a local SQLite file `twiggy.db`, which a host may wipe on each deploy |
 | `GOOGLE_API_KEY` | Yes, for Genie | Gemini API key. Without it the API and MCP server work, Genie does not |
-| `GENIE_MODEL` | No | Gemini model name. Default `gemini-3.8-flash` |
+| `GENIE_MODEL` | No | Gemini model name. Default `gemini-3.5-flash-lite` (the model the evals and the live site use) |
 | `GROQ_API_KEY` | No | Backup AI provider (Groq). When set, a Gemini quota error (429), server error (5xx), timeout or connection error gets one try with Groq instead. Unset or empty: no backup, exactly as before |
 | `GROQ_MODEL` | No | Groq model name. Default `openai/gpt-oss-120b` (a production Groq model with tool use; it makes one tool call at a time) |
 | `GEMINI_FORCE_FAIL` | No, testing only | `1` makes Genie treat Gemini as down, to check the Groq backup by hand. Never set it on the live server |
@@ -56,10 +60,27 @@ Put `GROQ_API_KEY=...` and `GEMINI_FORCE_FAIL=1` in `.env`, restart the server a
 model call then goes to Groq: the chat answer's `usage.providers` says `{"groq": N}`, and the
 eval table's Provider column says `groq`. Remove `GEMINI_FORCE_FAIL` afterwards.
 
+## Test logins
+
+No shared password is published. Two ways in, both take seconds:
+
+- **Web app:** open the live link, press Sign up, enter any email and password, and pick a diet,
+  allergies, city and budget. To see a real order, choose Mumbai or Hyderabad (open until 02:00
+  IST) or any city between 10:00 and 23:00 IST.
+- **MCP client or scripts:** `POST /api/eval/token` (below) makes a fresh user with the profile
+  you send and returns its bearer token.
+
 ## Get a test token
 
 ```bash
 curl -X POST http://localhost:8000/api/eval/token -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+On the live site:
+
+```bash
+curl -X POST https://twiggy-genie-klng.onrender.com/api/eval/token -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
@@ -129,17 +150,62 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | M1 sign up, log in, profile | Done: API and web page (sign up, log in, log out, profile form, remove a chat allergy) |
 | M2 commerce API and simulator | Done |
 | M3 MCP server | Done, tested with the official Python client |
-| M4 Genie agent and web app | Agent loop, terminal chat, web chat, Confirm button and live cart panel done |
+| M4 Genie agent and web app | Done: plain tool-calling loop (no framework), multi-turn edits ("make it two", swaps), one clarifying question for vague requests, a preview drawn by the app and a yes (typed or Confirm) before any order; the model never gets place_order. Web page with chat, tool trace, live cart panel |
 | M5 guardrails | Done in the backend |
-| M6 evals | Pending |
+| M6 evals | Done: `scripts/eval.py` runs all 40 intents end to end against any server and reports task success, rule violations, tool calls, latency and cost. Results below |
 | G1 streaming | Tool calls streamed to the page as they happen (server-sent events), shown as a trace under each reply. Word-by-word text streaming: not done |
+| Delivery spot for the ETA | Done: city centre, one of 7 areas per city (also picked from a typed address), or the browser's location (within 50 km of the city) |
 | G3 live tracking in chat | Done: after an order is placed, an order card in the chat is updated by server-sent events (GET /api/orders/{id}/stream) until DELIVERED or CANCELLED, with Cancel while allowed; resumes after a refresh; with no active order, the most recent one is shown as a final card (no stream). The simulator moves one stage every SIM_STEP_SECONDS (default 60), so it delivers in about 4 minutes, sooner than the ETA it shows (the checkout estimate); the card says it is a demo simulation |
 | Bonus: Hinglish | Done: code (not the model) picks the reply language for each message: Hinglish only when the message has Hindi words or Devanagari, English otherwise, and "yes", "1" or a number keep the previous one; the model gets it as an instruction and code-written replies follow it (preview card and checklist stay English); code understands Hindi yes/no (whole message only, also in Devanagari: हाँ, जी, ठीक है, नहीं, मत ...), numbers (ek to das, एक to दस), limits ("300 se kam", "300 tak") and food words (moongphali, doodh, anda, jhinga ...); 8 intents in data/intents_hinglish.json (`python scripts/eval.py --intents data/intents_hinglish.json`) |
 | Bonus: time and weather suggestions | Done in Genie and REST (`GET /api/suggestions`), no new MCP tool: the IST hour picks a meal (breakfast 6-11, lunch 11-16, snacks 16-19, dinner 19-23, late night), Open-Meteo weather (2 s timeout, 30 min cache, skipped if unavailable) only reorders; dishes come from search, so open, diet, allergy and limit rules apply. Chip "What's good right now?", or "what should I eat now", "kuch garam", "aaj kya khaun" |
 | G2 "your usual?" | Done in code, not by the model (`GET /api/usual`, no MCP change): the dish in 2 or more past orders, else the most ordered (cancelled orders do not count), offered as "Your usual: <dish> from <restaurant>?" only if it passes today's checks (city, open, diet, profile and chat allergies, stated limit); a pick still goes through add, preview and yes. No history or nothing orderable: Genie says so and shows normal suggestions |
-| Bonus: voice | Browser only (Web Speech API, no server change): a microphone button (inline SVG icon, red while listening) next to Send fills the chat box and sends after a 1.5 s pause unless edited, "English / Hinglish (en-IN)" by default, or "Hindi (hi-IN)" for Devanagari; "Read replies aloud" speaks only the reply text; both sit in a small "Voice settings" toggle, closed by default. Status and permission messages appear only after the mic is pressed. A spoken yes is a typed yes; Confirm stays the main action. Hidden with a note where unsupported |
+| Bonus: voice | Browser only (Web Speech API, no server change): a microphone button (inline SVG icon, red while listening) next to Send fills the chat box and sends after a 1.5 s pause unless edited, in the voice language set by the Language picker (Hindi: hi-IN; English and Hinglish: en-IN); "Read replies aloud" speaks only the reply text and sits, with a note naming the voice language, in a small "Voice settings" toggle, closed by default. Status and permission messages appear only after the mic is pressed. A spoken yes is a typed yes; Confirm stays the main action. Hidden with a note where unsupported |
 | Bonus: group orders | Done: the host starts one from the cart card (the cart's restaurant, or one picked; open and in the host's city), shares /group/<code> (unguessable, 2 hours). Guests join with a name and optional diet and allergies, see the menu filtered for them, and add dishes; the host sees the list live (polled every 4 s), can remove items and "Add group items to my cart", where the host's profile, the stated limit, the preview, the yes and the second yes apply as usual. Guests use an X-Guest-Token that no other route accepts and cannot preview, confirm or place |
-| Deployment, ARCHITECTURE.md | Pending |
+| Landing page | Done: for signed-out visitors: the line "Order food from any AI assistant. Safely.", a Try Genie button that opens sign-up, a Connect your AI box showing this server's /mcp address and the POST /api/eval/token curl, "How it works" in 3 steps, and "Why it's safe" listing only checks that are in the code; sign up and log in on the same page |
+| Language picker | Done: English, Hinglish or Hindi next to New chat, kept in the browser. It sets the suggestion chip texts (English, or Hinglish for both Hinglish and Hindi), the voice language (Hindi: hi-IN, the others: en-IN) and the reply language sent with each chat message (english, or hinglish for both Hinglish and Hindi). Genie uses that only as a fallback, until a message in the chat has a clear language of its own |
+| Deployment, ARCHITECTURE.md | Done: live at https://twiggy-genie-klng.onrender.com (Render, Postgres; see ARCHITECTURE.md, Deployment); [ARCHITECTURE.md](ARCHITECTURE.md) has the diagram, data model, guardrails and trade-offs |
+
+## Evaluation results
+
+`python scripts/eval.py --url <server> --price-in 0.3 --price-out 2.5 --model <name> --out <file>`
+runs the intents end to end: a simulated user answers one clarifying question, says "the first
+one" to options and "yes" to a preview. Restaurants have opening hours, so results depend on
+the time of the run. Full per-intent tables are in the results files.
+
+**Only the 24 Dec run below covered all 40 intents.** The reruns named in the table were local
+or partial checks of single fixes (a few intents each), not a full run, so they do not add up
+to a new total.
+
+### Before: 24 Dec 2026, 14:05 IST, live site, all 40 intents ([results.md](results.md))
+
+| Measure | Result |
+| --- | --- |
+| Task success | 29/40 (72%) |
+| Errors (Genie or its AI service failed) | 2 |
+| Rule violations (allergen, diet, limit) | 0 |
+| Average tool calls per intent | 7.4 (model 5.6, code 1.8) |
+| Average latency per intent | 20.2 s (6.8 s per turn) |
+| Cost | $0.27 (830,071 tokens in, 6,606 out, 304 model calls, at $0.3 / $2.5 per million) |
+
+Every failure in that run (11 of 40), its cause and what changed:
+
+| Intents | Text | Cause | What changed |
+| --- | --- | --- | --- |
+| 4, 11, 18, 32, 39 | "something nice" (4), "make it two" with an empty cart (the rest) | Asked no question: searched and showed options | Clarifying-question gate: code asks "Two of what?" when a message only changes a quantity and the cart is empty; the prompt asks one question when no cuisine, dish, taste or budget is named. All five passed in a **local** rerun the same day ([results_fixes_local.md](results_fixes_local.md)) |
+| 25 | "make it two" with an empty cart | Acted before the question was answered | Same gate; passed in the same **local** rerun |
+| 15 | "chicken biryani for two" | ERROR: too many steps (8 model steps, 6 searches) | Passed when rerun on the **live** site, in a rerun of intents 15 and 20 only ([results_rerun.md](results_rerun.md)) |
+| 28, 35 | "a vegetarian dinner without dairy under 350" | The model gave "butter" and "cheese" as allergen names, which the server refuses | Food words now map to allergens (butter, cheese, paneer, ghee to dairy ...); both passed in the **local** rerun |
+| 20, 34 | "a dessert under 150" (veg, tree nut allergy; Mumbai and Hyderabad) | 20: ERROR, too many steps; 34: no order | **Data limit:** the dataset has no veg dessert at Rs 150 or less without tree nuts in Mumbai or Hyderabad, so no order can meet these two. Refusing is correct, and they stay listed as failures |
+
+**Rule violation seen in one local rerun (intent 34):** the model raised the limit and ordered a
+Rs 184 dish ([results_fixes_local.md](results_fixes_local.md)). Code now enforces the stated
+limit: it keeps the number the user said and sends it on every add, preview and search, and the
+model cannot raise it. The next two local runs had 0 violations
+([results_limits_local.md](results_limits_local.md), [results_search_limit_local.md](results_search_limit_local.md)).
+
+### After: final run
+
+FINAL_EVAL_PLACEHOLDER
 
 ## AI usage log
 
@@ -199,3 +265,7 @@ Extra: `update_cart_item`, `remove_from_cart`, `clear_cart`, `order_history`.
 | 26 Dec | Claude | "Use my location" for the delivery time. Profile save (PUT /api/profile) takes optional lat and lng (range-checked), refused unless both are sent (BAD_LOCATION) and within 50 km of the chosen city's centre (LOCATION_OUTSIDE_CITY, rules.CITY_RADIUS_KM); left out, the saved spot is kept, a new city or use_city_centre goes back to the centre. The profile answer says only own_location yes or no, never the coordinates. Page: Use my location / Use city centre buttons with a one-line note; browser geolocation, rounded to 3 decimals, sent only on Save profile. No MCP tool, no new table or dependency. tests/test_location.py (10). Local: 866 tests passed, 1 skipped; checked in headless Chrome with a faked position (outside the city refused, inside saved). |
 | 26 Dec | Claude | "Use my location" refusal made clear (found by the user: a position in Siddipet with the city Hyderabad). The message now gives the distance ("about 88 km from the centre of Hyderabad. Twiggy delivers within 50 km of a city"); the page drops the refused position, so pressing Save profile again saves the rest of the profile from the city centre (before, every save failed until a reload). api() now passes the rule's code with the error. Rule unchanged (50 km). 1 test. Local: 867 tests passed, 1 skipped; replayed in headless Chrome. |
 | 26 Dec | Claude | Delivery spot from a typed address too, as the user asked (they chose a built-in area list over an outside map lookup). rules.AREAS: 7 areas per city with approximate points written by hand; GET /api/options lists them; PUT /api/profile takes an optional area (UNKNOWN_AREA if not in the city, BAD_LOCATION if sent with lat/lng); the profile answer names the saved area. Page: a "Delivery times from" dropdown (centre, the city's areas, My location) next to Use my location; typing an address that names an area picks it; a new city refills the list. The "Use city centre" button is replaced by the dropdown. 6 tests (every area is within 50 km of its city). Local: 873 tests passed, 1 skipped; checked in headless Chrome (typed Banjara Hills address picked the area, kept after reload; a position saved as My location). |
+| 26 Dec | Claude | Pre-submission check against the brief, then at the user's request: committed and pushed bb35b2e (873 tests passed, 1 skipped; git status showed .env and data/twiggy_genie_v1/ only as ignored); Render deployed in about 90 s, /health 200; one order placed on the live site through the web page in a fresh incognito headless Chrome (sign up, Genie preview, Confirm: order TWFD74AE57EE, Rs 171, card PLACED). Live checks: POST /api/eval/token returns {"token"}; /mcp lists the 8 required tools with output schemas, refuses place_order with a made-up id and a wrong token; scripts/attack_tests.py against live 17 PASS, 0 FAIL, 2 SEEN; secret-pattern scan of the whole git history: nothing found. Wrote ARCHITECTURE.md (diagram, modules, data model, confirmation-id reasoning, guardrails, ask-or-act, one eval failure, trade-offs, limits) and README fixes (live link, test logins, M4 and M6 status, evaluation section). Docs only |
+| 26 Dec | Claude | Docs only, no code, rule or test changed. ARCHITECTURE.md: merged in from a second draft the confirmation id lifecycle (bound to user, cart version and total; refusal codes; single-use claim with the cart row locked; second yes), the safety receipt section, a Code column naming the file and function of each guardrail, the group-guest guardrail, one row per group table, the weather call in the diagram, and trade-offs for stateless MCP, no RAG, SQLite locally and Postgres live, and provider quotas; fixed the table name audit to audit_log and llm.py to app/llm.py; every name in the file checked against the code with a script. README: Evaluation results now has the 24 Dec full run (29/40, 2 errors, 0 rule violations, 7.4 tool calls, 20.2 s, $0.27) and every failure with its cause and what changed, says the reruns were local or partial, keeps the placeholder for the final run; no email or password in the README | fill in |
+| 26 Dec | Claude | Docs only, no code, rule or test changed. README: Deployment, ARCHITECTURE.md row set to Done; GENIE_MODEL row checked against app/llm.py (gemini-3.8-flash, already matching); live-site token curl under Get a test token; feature rows for the landing page and the language picker; the voice row no longer describes a voice-language list (the Language picker sets it). ARCHITECTURE.md: Deployment section (Render free web service, Neon Postgres, UptimeRobot pinging /health every 5 minutes, one worker, environment variables by name); every number in the file checked against the code | fill in |
+| 26 Dec | Claude | Bug found by the user with the code's default model: a Hinglish reply showed "[Reply in Hinglish: ...]", the language note code adds to the user's message. genie.remove_reply_note removes any bracketed note about the reply or its language (any case, close variants) and tidies the spaces and colons left on that line; it runs on every model answer in _run_model, before it is shown or kept in the history (with tool calls, Gemini's raw reply is kept unchanged for its signatures; that text is never shown). A reply that was only the note gets the normal code-written fallback. Prompt: never repeat or mention bracketed notes. Default model changed from gemini-3.8-flash to gemini-3.5-flash-lite (the GENIE_MODEL in the local .env, used by the evals and the live site) in app/llm.py, .env.example and the env table. tests/test_reply_note.py (10, all failing first). Local: 883 tests passed, 1 skipped; both test messages sent through the web page on both models, no note in any reply | fill in |

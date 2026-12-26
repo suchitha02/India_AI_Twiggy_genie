@@ -18,7 +18,7 @@ import httpx2
 from google import genai
 from google.genai import errors, types
 
-MODEL = os.getenv("GENIE_MODEL", "gemini-3.8-flash")
+MODEL = os.getenv("GENIE_MODEL", "gemini-3.5-flash-lite")
 TIMEOUT_MS = 30_000
 RETRIES = 2  # extra tries after a 503 "busy"
 NETWORK_RETRIES = 1  # extra tries after a connection error or timeout
