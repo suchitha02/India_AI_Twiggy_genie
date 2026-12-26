@@ -143,30 +143,41 @@ p { margin: 0 0 0.75rem; }
   .auth-card { justify-self: end; }
 }
 
-/* ---------- features ---------- */
+/* ---------- landing page: buttons, how it works, why it's safe, connect ---------- */
 
-.features h2 { font-size: clamp(2.5rem, 7vw, 4rem); text-align: center; margin-bottom: 2rem; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 1.5rem; }
+a.button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.hero-actions .secondary { min-height: 50px; padding: 0.55rem 1.5rem; font-size: 1.05rem; box-shadow: var(--pop); }
 
-.feature-grid { display: grid; gap: 2rem; }
+.features h2, .safe h2, .connect h2 { font-size: clamp(2.5rem, 7vw, 4rem); margin-bottom: 1.5rem; }
+.features h2 { text-align: center; }
+
+.steps { display: grid; gap: 1.25rem; margin: 0; padding: 0; list-style: none; }
+.step { max-width: 22rem; margin: 0 auto; text-align: center; }
+.step-number { display: inline-flex; align-items: center; justify-content: center; width: 3.25rem;
+  height: 3.25rem; margin-bottom: 0.5rem; border: 3px solid var(--cream); border-radius: 50%;
+  font-family: var(--heading); font-size: 1.8rem; }
+.step p { font-size: 1.05rem; }
+
+.safe-grid { display: grid; gap: 1.5rem; }
+.safe-list { display: grid; gap: 0.9rem; margin: 0; padding: 0; list-style: none; }
+.safe-list li { padding: 0.9rem 1rem 0.9rem 3rem; border: var(--line); border-radius: var(--radius);
+  background: var(--white); box-shadow: var(--pop); position: relative; }
+.safe-list li::before { content: "✓"; position: absolute; left: 1rem; top: 0.85rem; color: var(--success);
+  font-weight: 700; font-size: 1.2rem; }
+.safe-list h3 { margin: 0 0 0.2rem; font-family: var(--body); font-size: 1.1rem; font-weight: 700; text-transform: none; }
+.safe-list p { margin: 0; }
+
+.connect { padding-top: 0; }
+.connect-card { max-width: 48rem; margin: 0 auto; }
+.connect-card pre { margin: 0.3rem 0 1rem; padding: 0.7rem 0.9rem; border: var(--line); border-radius: 10px;
+  background: var(--cream); white-space: pre-wrap; overflow-wrap: anywhere; }
+.connect-card code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
 
 @media (min-width: 900px) {
-  .feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .safe-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
 }
-
-.feature { text-align: center; max-width: 20rem; margin: 0 auto; }
-
-.feature svg {
-  width: 4rem;
-  height: 4rem;
-  margin-bottom: 0.75rem;
-  fill: none;
-  stroke: var(--cream);
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.feature p { font-size: 1.05rem; }
 
 /* ---------- signed in ---------- */
 
@@ -180,13 +191,14 @@ p { margin: 0 0 0.75rem; }
 
 .column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; align-content: start; }
 
+/* Profile and "Added during chat" on the left; Browse, chat and cart on the right. */
 @media (min-width: 900px) {
   .home { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
 }
 
-/* On phones the chat (and cart) come first, above the profile cards. */
+/* On phones the chat column (Browse, chat, cart) comes first, above the profile cards. */
 @media (max-width: 899px) {
-  .home > .column:last-child { order: -1; }
+  .home > .main-column { order: -1; }
 }
 
 /* ---------- cards ---------- */
@@ -236,6 +248,11 @@ p { margin: 0 0 0.75rem; }
 
 .chat-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .chat-head h2 { margin: 0; }
+.chat-head { flex-wrap: wrap; }
+.chat-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.language-pick { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.9rem;
+  font-weight: 600; color: var(--brown-soft); }
+.language-pick select { width: auto; min-height: 38px; margin: 0; padding: 0.2rem 0.5rem; font-size: 0.9rem; }
 
 .chat-empty p { color: var(--brown-soft); }
 .suggestions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
@@ -258,7 +275,7 @@ p { margin: 0 0 0.75rem; }
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
-  max-height: 60vh;
+  max-height: max(12rem, calc(100vh - 21rem));
   margin: 0;
   padding: 0 0.25rem 0 0;
   overflow-y: auto;
@@ -268,7 +285,7 @@ p { margin: 0 0 0.75rem; }
 .chat-log:empty { display: none; }
 
 @media (min-width: 900px) {
-  .chat-log { max-height: 34rem; }
+  .chat-log { max-height: max(14rem, calc(100vh - 19rem)); }
 }
 
 .msg { display: flex; flex-direction: column; gap: 0.35rem; }
@@ -389,6 +406,7 @@ p { margin: 0 0 0.75rem; }
 .voice-controls select { width: auto; min-height: 0; margin: 0 0 0 0.4rem; padding: 0.2rem 0.4rem;
   font-size: 0.9rem; }
 .voice-read input { width: auto; margin: 0 0.3rem 0 0; }
+.voice-lang-note { margin: 0; flex-basis: 100%; }
 .voice-note { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--brown-soft); }
 
 .secondary {
@@ -616,12 +634,44 @@ button[aria-busy="true"]::before {
 
 /* ---------- group orders ---------- */
 .group-host { margin-top: 1rem; padding-top: 0.8rem; border-top: 2px dashed var(--brown-soft); }
+.group-title { margin: 0 0 0.5rem; font-family: var(--body); font-size: 1.1rem; font-weight: 700; text-transform: none; }
+
+/* ---------- browse restaurants (closed by default) ---------- */
+.browse summary { cursor: pointer; list-style-position: inside; }
+.browse summary h2 { display: inline; margin: 0; }
+.browse[open] summary { margin-bottom: 0.6rem; }
+.browse-list { display: grid; gap: 0.5rem; margin: 0.6rem 0 0; padding: 0; list-style: none; }
+.browse-row { display: flex; flex-direction: column; padding: 0.5rem 0.75rem; border: var(--line);
+  border-radius: 10px; background: var(--white); }
+.browse-name { font-weight: 700; }
 .group-link-row { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
 .group-link-row input { flex: 1; min-width: 0; margin: 0; font-size: 0.85rem; }
 .group-host .primary { margin-top: 0.5rem; }
+#group-pick { margin-top: 0.8rem; }
+#group-create { margin-top: 0.75rem; }  /* a little space under the restaurant list */
 .group-page { max-width: 720px; margin: 1.5rem auto; display: grid; gap: 1.2rem; }
+.group-page .card > p { margin: 0.4rem 0 0; }
+.group-page .card .message { margin-top: 0.75rem; }
+legend.field-label { padding: 0; font-weight: 700; }
+.join-form .primary, #join-form .primary { margin-top: 0.25rem; }
+/* One item in a group list: the text on the left, Remove on the right, like a cart line. */
+.group-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+  padding: 0.55rem 0; border-bottom: 2px dashed var(--brown-soft); }
+.group-row span { overflow-wrap: anywhere; }
+.group-row .secondary { flex: none; }
+#group-items { margin: 0.25rem 0 0.5rem; }
+#group-list + p { margin-top: 0.75rem; }
+.menu-empty { margin: 0.5rem 0 0; font-weight: 600; color: var(--tomato-dark); }
+.group-host .message { margin-top: 0.75rem; }
 .group-menu { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.5rem; }
 .group-menu li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between;
   padding: 0.5rem 0.7rem; border: var(--line); border-radius: 10px; background: var(--white); }
-.group-menu input { width: 4.5rem; margin: 0; }
-.group-menu .dish { flex: 1 1 12rem; font-weight: 700; }
+.group-menu .group-add { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+.group-menu input { width: 4rem; margin: 0; padding: 0.35rem 0.5rem; }
+.group-menu .dish { flex: 1 1 8rem; font-weight: 700; }
+
+/* "Use my location" under the profile fields */
+.location { display: grid; gap: 0.6rem; justify-items: start; margin: 1rem 0 1.5rem; }
+.location label { width: 100%; margin: 0; }
+.location p { margin: 0; }
+.location p:empty { display: none; }

@@ -30,15 +30,19 @@
   </header>
 
   <main>
-    <!-- ================= Signed out ================= -->
+    <!-- ================= Signed out: the landing page ================= -->
     <section id="auth" hidden>
       <div class="block hero">
         <div class="wrap hero-grid">
           <div class="hero-text">
-            <p class="eyebrow">Your food genie</p>
-            <h1>Order food you can <span class="highlight">trust.</span></h1>
-            <p class="lead">Just say what you feel like eating. Genie finds it, checks your diet,
-              allergies and budget, and shows you the order before anything happens.</p>
+            <p class="eyebrow">Twiggy Genie</p>
+            <h1>Order food from any AI assistant. <span class="highlight">Safely.</span></h1>
+            <p class="lead">Chat with Genie here, or connect your own AI assistant over MCP. Either way,
+              the same checks run in our code before any order is placed.</p>
+            <div class="hero-actions">
+              <button type="button" id="try-genie" class="primary">Try Genie</button>
+              <a href="#connect" class="button secondary">Connect your AI</a>
+            </div>
           </div>
 
           <div class="card auth-card">
@@ -74,48 +78,82 @@
 
       <div class="block features">
         <div class="wrap">
-          <h2>Why Genie?</h2>
-          <div class="feature-grid">
-            <div class="feature">
-              <svg viewBox="0 0 48 48" aria-hidden="true">
-                <path d="M24 4l16 6v12c0 10-7 18-16 22C15 40 8 32 8 22V10z"/>
-                <path d="M17 24l5 5 9-10"/>
-              </svg>
-              <h3>Allergy safe</h3>
-              <p>Tell Genie once. Dishes with your allergens never reach your cart.</p>
-            </div>
-            <div class="feature">
-              <svg viewBox="0 0 48 48" aria-hidden="true">
-                <circle cx="24" cy="24" r="19"/>
-                <path d="M17 15h14M17 21h14M22 15c6 0 6 9 0 9h-5l11 10"/>
-              </svg>
-              <h3>Budget aware</h3>
-              <p>Genie keeps to your budget, and asks again before any order above Rs 2000.</p>
-            </div>
-            <div class="feature">
-              <svg viewBox="0 0 48 48" aria-hidden="true">
-                <rect x="7" y="7" width="34" height="34" rx="8"/>
-                <path d="M15 25l6 6 12-14"/>
-              </svg>
-              <h3>You confirm every order</h3>
-              <p>Genie shows a full preview first. Nothing is ordered until you say yes.</p>
-            </div>
-          </div>
+          <h2>How it works</h2>
+          <ol class="steps">
+            <li class="step">
+              <span class="step-number" aria-hidden="true">1</span>
+              <h3>Tell Genie</h3>
+              <p>Say what you feel like, in English or Hinglish: "something spicy under Rs 300".</p>
+            </li>
+            <li class="step">
+              <span class="step-number" aria-hidden="true">2</span>
+              <h3>See the preview</h3>
+              <p>Genie shows dishes that fit, then an order preview with a safety checklist.</p>
+            </li>
+            <li class="step">
+              <span class="step-number" aria-hidden="true">3</span>
+              <h3>Say yes</h3>
+              <p>Nothing is ordered until you press Confirm or type yes.</p>
+            </li>
+          </ol>
         </div>
         <svg class="wave" viewBox="0 0 1200 40" preserveAspectRatio="none" aria-hidden="true">
           <path d="M0,20 Q50,0 100,20 T200,20 T300,20 T400,20 T500,20 T600,20 T700,20 T800,20
                    T900,20 T1000,20 T1100,20 T1200,20 V40 H0 Z"/>
         </svg>
       </div>
+
+      <div class="block safe">
+        <div class="wrap safe-grid">
+          <div>
+            <h2>Why it's safe</h2>
+            <p class="lead">These checks run in our code on every order, for Genie and for any AI
+              assistant you connect. The AI cannot switch them off.</p>
+          </div>
+          <ul class="safe-list">
+            <li><h3>Allergens</h3>
+              <p>Dishes with an allergen from your profile, or one you mention in chat, are refused.</p></li>
+            <li><h3>Diet</h3>
+              <p>Veg, Jain and eggetarian diets are applied to every search, add and preview.</p></li>
+            <li><h3>Closed restaurants</h3>
+              <p>A restaurant that is closed right now cannot take an order.</p></li>
+            <li><h3>Preview and confirmation id</h3>
+              <p>An order needs the confirmation id from its preview. The id is single use, lasts
+                10 minutes and stops working if the cart changes.</p></li>
+            <li><h3>A second yes</h3>
+              <p>Above Rs 2,000, or above your saved budget, the order needs a second yes.</p></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="block connect" id="connect">
+        <div class="wrap">
+          <div class="card connect-card">
+            <h2>Connect your AI</h2>
+            <p>Any MCP client can order with your account, under the same checks.</p>
+            <p class="field-label">MCP endpoint (Streamable HTTP)</p>
+            <pre><code id="mcp-url">/mcp</code></pre>
+            <p>Send the header <code>Authorization: Bearer &lt;token&gt;</code>. For a test token:</p>
+            <pre><code id="token-example">curl -X POST /api/eval/token</code></pre>
+            <p class="muted">It returns {"token": "..."}. Tools: search_restaurants, get_menu, add_to_cart,
+              view_cart, preview_order, place_order, track_order, cancel_order.</p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- ================= Signed in ================= -->
     <section id="home" hidden>
       <div class="wrap home">
-        <div class="column">
+        <div class="column profile-column">
           <form id="profile-form" class="card" novalidate>
             <h2>Your profile</h2>
             <fieldset class="profile-fields"></fieldset>
+            <div class="location">
+              <label>Delivery times from <select id="area-pick"></select></label>
+              <button type="button" id="use-location" class="secondary">Use my location</button>
+              <p id="location-note" class="muted"></p>
+            </div>
             <div class="actions">
               <button type="submit" class="primary">Save profile</button>
               <p class="message" role="status"></p>
@@ -131,11 +169,30 @@
           </div>
         </div>
 
-        <div class="column">
+        <div class="column main-column">
+          <details id="browse" class="card browse">
+            <summary><h2>Browse restaurants</h2></summary>
+            <p class="muted">Open now in your city, with dishes that fit your diet and allergies.
+              Ask Genie to order from one.</p>
+            <ul id="browse-list" class="browse-list"></ul>
+            <p id="browse-message" class="message" role="status"></p>
+          </details>
+
           <div class="card chat">
             <div class="chat-head">
               <h2>Chat with Genie</h2>
-              <button type="button" id="new-chat" class="secondary">New chat</button>
+              <div class="chat-tools">
+                <!-- A stored preference: replies, voice and the chips below. Genie's code still decides
+                     the reply language from each message; this is used only when a message gives no clear sign. -->
+                <label class="language-pick">Language
+                  <select id="language-pick">
+                    <option value="english" selected>English</option>
+                    <option value="hinglish">Hinglish</option>
+                    <option value="hindi">Hindi</option>
+                  </select>
+                </label>
+                <button type="button" id="new-chat" class="secondary">New chat</button>
+              </div>
             </div>
 
             <div id="chat-empty" class="chat-empty">
@@ -172,12 +229,7 @@
             <details id="voice-settings" class="voice-settings" hidden>
               <summary>Voice settings</summary>
               <div class="voice-controls">
-                <label id="voice-lang-label" hidden>Language
-                  <select id="voice-lang">
-                    <option value="en-IN" selected>English / Hinglish (en-IN)</option>
-                    <option value="hi-IN">Hindi (hi-IN)</option>
-                  </select>
-                </label>
+                <p id="voice-lang-note" class="voice-lang-note"></p>
                 <label id="voice-read-label" class="voice-read" hidden>
                   <input type="checkbox" id="voice-read"> Read replies aloud
                 </label>
@@ -185,6 +237,7 @@
             </details>
             <p id="voice-note" class="voice-note" hidden></p>
           </div>
+
           <div class="card cart" aria-labelledby="cart-title">
             <div class="chat-head">
               <h2 id="cart-title">Your cart</h2>
@@ -199,6 +252,7 @@
             <p id="cart-message" class="message" role="status"></p>
             <p id="last-order" class="last-order" hidden></p>
             <div class="group-host">
+              <h3 class="group-title">Group order</h3>
               <button type="button" id="group-start" class="secondary">Start group order</button>
               <div id="group-pick" hidden>
                 <label for="group-restaurant">Restaurant for the group</label>

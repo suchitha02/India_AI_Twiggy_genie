@@ -346,3 +346,19 @@ def test_the_guest_page_has_no_place_or_confirm_control():
     page = (STATIC / "group.html").read_text(encoding="utf-8") + (STATIC / "group.js").read_text(encoding="utf-8")
     for forbidden in ("/api/orders", "/api/genie", "/api/cart", "/import", "confirm-order", "Authorization"):
         assert forbidden not in page, forbidden
+
+
+def test_group_pages_line_up_and_say_empty_states_plainly():
+    guest = (STATIC / "group.js").read_text(encoding="utf-8")
+    host = (STATIC / "group-host.js").read_text(encoding="utf-8")
+    page = (STATIC / "group.html").read_text(encoding="utf-8")
+    # allergy chips: the visible chip is a span next to the hidden checkbox, as on the main page
+    assert "label.append(box, chip);" in guest
+    # list rows: text on the left, Remove on the right; quantity and Add kept together
+    assert 'row.className = "group-row";' in guest and 'row.className = "group-row";' in host
+    assert 'controls.className = "group-add";' in guest
+    # "Nothing added yet." is plain text, the total uses the cart's style
+    assert '$("group-total").className = group.items.length ? "cart-total" : "muted";' in guest
+    # an empty menu says so inside the menu card
+    assert 'id="menu-empty"' in page and '$("menu-empty").hidden = menu.dishes.length > 0;' in guest
+    assert "item(s)" not in guest + host

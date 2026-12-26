@@ -354,25 +354,37 @@ def clear_cart(user_id: int) -> dict:
 
 # ---------- profile (REST only: no MCP tool reads or changes it) ----------
 
-def _profile_dict(user: User, cart: Cart) -> dict:
+def _profile_dict(s, user: User, cart: Cart) -> dict:
+    def here(spot):  # is the saved spot this point (within 10 m)?
+        return rules.distance_km(user.lat, user.lng, *spot) < 0.01
+    area = next((name for name, spot in rules.AREAS.get(user.city, {}).items() if here(spot)), None)
+    own_location = area is None and not here(auth.city_centre(s, user.city))
     return {"email": user.email, "diet": user.diet, "allergens": user.allergens, "city": user.city,
-            "budget": user.budget, "address": user.address, "chat_allergens": cart.extra_allergens}
+            "budget": user.budget, "address": user.address, "chat_allergens": cart.extra_allergens,
+            "area": area, "own_location": own_location}  # never the exact spot
 
 
 def get_profile(user_id: int) -> dict:
     with session() as s:
-        return _profile_dict(s.get(User, user_id), s.get(Cart, user_id))
+        return _profile_dict(s, s.get(User, user_id), s.get(Cart, user_id))
 
 
 @audited
-def update_profile(user_id: int, diet: str, allergens: list, city: str, budget: int, address: str) -> dict:
-    """Replace the whole profile, with the same checks as sign-up."""
+def update_profile(user_id: int, diet: str, allergens: list, city: str, budget: int, address: str,
+                   lat: float | None = None, lng: float | None = None, area: str | None = None,
+                   use_city_centre: bool = False) -> dict:
+    """Replace the whole profile, with the same checks as sign-up. The delivery spot used for
+    the ETA: lat and lng from "Use my location", or a known area, replace it; left out, the saved
+    spot is kept, unless the city changed or use_city_centre is set, which go back to the centre."""
     with session() as s:
         user, cart = s.get(User, user_id), _cart(s, user_id)
-        for name, value in auth.profile_fields(s, diet, allergens, city, budget, address).items():
+        fields = auth.profile_fields(s, diet, allergens, city, budget, address, lat, lng, area)
+        if lat is None and area is None and not use_city_centre and fields["city"] == user.city:
+            fields["lat"], fields["lng"] = user.lat, user.lng  # keep the saved spot
+        for name, value in fields.items():
             setattr(user, name, value)
         cart.version += 1  # cancels a waiting preview: it showed the old address and checks
-        return _profile_dict(user, cart)
+        return _profile_dict(s, user, cart)
 
 
 @audited
@@ -386,7 +398,7 @@ def remove_chat_allergen(user_id: int, name: str) -> dict:
             raise Refused("NOT_FOUND", f"'{name}' is not one of your chat allergies")
         cart.extra_allergens = [a for a in cart.extra_allergens if a not in names]
         cart.version += 1  # cancels a waiting preview: it showed the old allergy checks
-        return _profile_dict(s.get(User, user_id), cart)
+        return _profile_dict(s, s.get(User, user_id), cart)
 
 
 # ---------- ordering ----------

@@ -36,12 +36,12 @@
 
     <form id="join-form" class="card" hidden novalidate>
       <h2>Join</h2>
-      <label for="join-name">Your name</label>
-      <input id="join-name" name="name" maxlength="40" autocomplete="nickname" required>
-      <label for="join-diet">Diet (optional)</label>
-      <select id="join-diet" name="diet"></select>
-      <fieldset>
-        <legend>Allergies (optional)</legend>
+      <label>Your name
+        <input id="join-name" name="name" maxlength="40" autocomplete="nickname" required></label>
+      <label>Diet (optional)
+        <select id="join-diet" name="diet"></select></label>
+      <fieldset class="field">
+        <legend class="field-label">Allergies (optional)</legend>
         <div id="join-allergens" class="chips toggles"></div>
       </fieldset>
       <button type="submit" class="primary">Join</button>
@@ -51,12 +51,14 @@
       <h2>Menu</h2>
       <p class="muted">Only dishes that fit your diet and allergies are shown.</p>
       <ul id="menu-list" class="group-menu"></ul>
+      <p id="menu-empty" class="menu-empty" hidden>No dish at this restaurant fits your diet and allergies
+        right now.</p>
     </section>
 
     <section class="card">
       <h2>Group list</h2>
       <ul id="group-list" class="cart-lines"></ul>
-      <p id="group-total" class="cart-total"></p>
+      <p id="group-total"></p>
     </section>
   </main>
   <script src="/static/group.js"></script>

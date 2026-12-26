@@ -139,7 +139,7 @@ HINDI_WORDS = {
     "sabse", "yaar", "bhai", "ji", "khana", "khaana", "khane", "teekha", "tikha", "teekhi", "meetha",
     "meethi", "thanda", "thandi", "bhook", "bhookh", "lagi", "pyaaz", "lahsun", "doodh", "anda", "ande",
     "moongphali", "shakahari", "mansahari", "rupaye", "rupaiye", "ghanta", "ghante", "minat",
-    "ek", "paanch", "chhe", "saat", "aath", "nau", "das"}
+    "mein", "halka", "halki", "aaj", "ek", "paanch", "chhe", "saat", "aath", "nau", "das"}
 DEVANAGARI_LETTER = re.compile("[\u0900-\u097f]")
 REPLY_IN = {"english": "Reply in English.",
             "hinglish": "Reply in Hinglish: Roman-script Hindi mixed with English."}
@@ -314,6 +314,7 @@ class Conversation:
     last_search: list = field(default_factory=list)  # dish ids of the latest search, in its order
     quantity: int = 1  # how many the current request asks for; a picked option is added this many times
     language: str = "english"  # the reply language code chose for the latest message (see reply_language)
+    language_heard: bool = False  # True once a message in this chat had a clear language
 
 
 # Keyed by (user_id, conversation_id): a user can only ever reach their own conversations.
@@ -609,10 +610,12 @@ def _remember_quantity(convo: Conversation, text: str, after_list_or_preview: bo
 
 
 async def chat(user_id: int, token: str, conversation_id: str, text: str, model=None,
-               on_tool=None) -> dict:
+               on_tool=None, language: str | None = None) -> dict:
     """One user message in, one Genie reply out. `model` is replaceable for tests, and
     `on_tool(entry)` is called for each tool call as it happens (for streaming).
-    A turn either finishes, or is undone completely (see _failed)."""
+    A turn either finishes, or is undone completely (see _failed).
+    `language` is the page's language picker (english or hinglish): only a fallback, used while
+    no message in this chat has had a clear language."""
     model = model or llm.ask
     convo = conversations.setdefault((user_id, conversation_id), Conversation())
     # What our last reply showed answers only the very next message: take it now.
@@ -620,7 +623,11 @@ async def chat(user_id: int, token: str, conversation_id: str, text: str, model=
     options_shown, convo.options = convo.options, None
     start = len(convo.messages)
     trace = Trace(on_tool)
-    convo.language = reply_language(text) or convo.language  # no clear signal: keep the last one
+    if (decided := reply_language(text)) is not None:
+        convo.language, convo.language_heard = decided, True
+    elif not convo.language_heard and language:
+        convo.language = language  # nothing clear said yet in this chat: the user's picker choice
+    # otherwise no clear signal: keep the language of the previous message
     if (limit := stated_limit(text)) is not None:
         convo.stated_limit = limit  # the latest number said replaces the last, higher or lower
     _remember_quantity(convo, text, bool(options_shown or preview_shown))

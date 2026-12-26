@@ -39,6 +39,7 @@ function showList(group) {
     ` (hours ${group.restaurant.open_hours} IST). This link works for about ${minutes} more minutes.`;
   const rows = group.items.map((item) => {
     const row = document.createElement("li");
+    row.className = "group-row";
     const text = document.createElement("span");
     text.textContent = `${item.guest}: ${item.quantity} x ${item.name}, Rs ${item.line_total}`;
     row.append(text);
@@ -54,6 +55,7 @@ function showList(group) {
   });
   $("group-list").replaceChildren(...rows);
   $("group-total").textContent = group.items.length ? `Total so far: Rs ${group.total}` : "Nothing added yet.";
+  $("group-total").className = group.items.length ? "cart-total" : "muted";
 }
 
 function ended(error) {
@@ -88,7 +90,10 @@ async function showJoinForm() {
     box.type = "checkbox";
     box.name = "allergen";
     box.value = allergen;
-    label.append(box, ` ${allergen.replace("_", " ")}`);
+    const chip = document.createElement("span");
+    const text = allergen.replace("_", " ");
+    chip.textContent = text[0].toUpperCase() + text.slice(1);  // "tree_nut" -> "Tree nut"
+    label.append(box, chip);
     return label;
   }));
   $("join-form").hidden = false;
@@ -116,10 +121,13 @@ async function showMenu() {
     add.textContent = "Add";
     add.addEventListener("click", () => act(() => call("POST", `/api/groups/${code}/items`,
       { dish_id: dish.id, quantity: Number(quantity.value) || 1 })));
-    row.append(dot, name, quantity, add);
+    const controls = document.createElement("span");  // how many and Add stay together, on the right
+    controls.className = "group-add";
+    controls.append(quantity, add);
+    row.append(dot, name, controls);
     return row;
   }));
-  if (!menu.dishes.length) say("No dish here fits your diet and allergies.");
+  $("menu-empty").hidden = menu.dishes.length > 0;
   $("menu-card").hidden = false;
 }
 

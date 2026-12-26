@@ -54,7 +54,11 @@ async function api(method, path, body) {
     forgetLogin();
     throw new Error("Please log in again.");
   }
-  if (!response.ok) throw new Error(errorText(data));
+  if (!response.ok) {
+    const error = new Error(errorText(data));
+    error.code = data.code;  // our rule's code, such as LOCATION_OUTSIDE_CITY (undefined for other errors)
+    throw error;
+  }
   return data;
 }
 
@@ -153,6 +157,8 @@ function readProfile(form) {
 }
 
 function showProfile(profile) {
+  loadBrowse();  // a new city, diet or allergy changes which restaurants fit
+  showLocation(profile);
   const form = $("profile-form");
   $("user-email").textContent = profile.email || "Signed in";
   form.diet.value = profile.diet;
@@ -285,16 +291,103 @@ $("signup-form").addEventListener("submit", (event) => {
   });
 });
 
+// ---------- delivery spot for the ETA ----------
+// The user picks where delivery times are measured from: the city centre, one of the city's
+// areas (also picked when the typed address names one), or their own position from the browser.
+// Nothing is sent anywhere else, and the choice is saved only when the user presses Save profile.
+// The server checks it and never sends the exact spot back: only the area name or "own".
+
+let AREAS = {};          // city -> area names, from /api/options
+let newLocation = null;  // {lat, lng} the browser found, not saved yet
+
+function addOption(select, value, text) {
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = text;
+  select.append(option);
+}
+
+// The dropdown: "Centre of <city>", the city's areas, and "My location" when there is one.
+function fillAreas(city, chosen, withOwn) {
+  const pick = $("area-pick");
+  pick.replaceChildren();
+  addOption(pick, "", `Centre of ${city}`);
+  for (const name of AREAS[city] || []) addOption(pick, name, name);
+  if (withOwn) addOption(pick, "own", "My location");
+  pick.value = chosen;
+}
+
+function showLocation(profile) {
+  newLocation = null;
+  fillAreas(profile.city, profile.own_location ? "own" : (profile.area || ""), profile.own_location);
+  $("location-note").textContent = "";
+}
+
+$("use-location").addEventListener("click", () => {
+  const note = $("location-note");
+  if (!navigator.geolocation) {
+    note.textContent = "This browser cannot share your location. Pick your area instead.";
+    return;
+  }
+  note.textContent = "Finding your location…";
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      // Rounded to 3 decimals (about 100 m): close enough for a delivery time.
+      newLocation = { lat: Number(position.coords.latitude.toFixed(3)),
+                      lng: Number(position.coords.longitude.toFixed(3)) };
+      const pick = $("area-pick");
+      if (![...pick.options].some((option) => option.value === "own")) addOption(pick, "own", "My location");
+      pick.value = "own";
+      note.textContent = "Location found. Press Save profile to use it.";
+    },
+    () => { note.textContent = "Location not shared. Pick your area instead."; },
+    { timeout: 10000 },
+  );
+});
+
+// A new city has its own areas; a position found for the old city no longer applies.
+$("profile-form").addEventListener("change", (event) => {
+  if (event.target.name !== "city") return;
+  newLocation = null;
+  fillAreas(event.target.value, "", false);
+  $("location-note").textContent = "";
+});
+
+// Typing an address that names one of the city's areas picks that area.
+$("profile-form").addEventListener("input", (event) => {
+  if (event.target.name !== "address") return;
+  const typed = event.target.value.toLowerCase();
+  const city = event.currentTarget.city.value;
+  const area = (AREAS[city] || []).find((name) => typed.includes(name.toLowerCase()));
+  if (area && $("area-pick").value !== area) {
+    $("area-pick").value = area;
+    $("location-note").textContent = `Area picked from your address: ${area}.`;
+  }
+});
+
+function locationFields() {
+  const picked = $("area-pick").value;
+  if (picked === "own") return newLocation || {};  // the new position, or nothing: keep the saved one
+  if (picked === "") return { use_city_centre: true };
+  return { area: picked };
+}
+
 $("profile-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.target;
   say(formMessage(form), "");
   withBusy(form.querySelector("[type=submit]"), "Saving…", async () => {
     try {
-      showProfile(await api("PUT", "/api/profile", readProfile(form)));
+      showProfile(await api("PUT", "/api/profile", { ...readProfile(form), ...locationFields() }));
       say(formMessage(form), "Saved", "success");
     } catch (error) {
       say(formMessage(form), error.message, "error");
+      if (error.code === "LOCATION_OUTSIDE_CITY") {
+        newLocation = null;  // drop it, so the next save keeps the rest of the profile
+        fillAreas(form.city.value, "", false);
+        $("location-note").textContent = "Your location was not used. Pick your area, or press Save " +
+          "profile again to measure from the city centre.";
+      }
     }
   });
 });
@@ -723,7 +816,8 @@ function sendChat(text) {
   $("chat-input").value = "";
   const send = $("chat-form").querySelector("[type=submit]");
   return runTurn(text, send, "Wait…", async (turn) => {  // "Wait…" is short: it fits on phones
-    const response = await postTurn("/api/genie/chat/stream", { conversation_id: conversationId, message: text });
+    const response = await postTurn("/api/genie/chat/stream",
+      { conversation_id: conversationId, message: text, language: replyLanguage() });
     let replied = false;
     await readEvents(response, (event, data) => {
       if (event === "tool") {
@@ -776,6 +870,93 @@ $("new-chat").addEventListener("click", () => {
   resumeTracking();
   $("chat-input").focus();
 });
+
+// ---------- the landing page (signed out) ----------
+
+// The connect box shows this server's real address, so it can be copied as it is.
+function showConnectBox() {
+  const origin = window.location.origin;
+  $("mcp-url").textContent = `${origin}/mcp`;
+  $("token-example").textContent =
+    `curl -X POST ${origin}/api/eval/token -H "Content-Type: application/json" \\\n` +
+    `  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'`;
+}
+
+// "Try Genie": the sign-up form, ready to type in.
+$("try-genie").addEventListener("click", () => {
+  showTab("signup");
+  $("signup-form").scrollIntoView({ behavior: "smooth", block: "center" });
+  $("signup-form").email.focus({ preventScroll: true });
+});
+
+// ---------- the language picker ----------
+// A stored preference. It sets the chip texts, the voice language (voice.js reads it) and the
+// reply language Genie uses when a message gives no clear sign; Genie's code decides otherwise.
+// Hindi replies are Hinglish (Roman script); only the voice changes to hi-IN.
+
+const CHIPS = {
+  english: ["Something spicy under Rs 300", "A light lunch, ready in 30 minutes", "What's good right now?"],
+  hinglish: ["Kuch teekha 300 ke andar", "Halka lunch, 30 minute mein", "Aaj kya khaun?"],
+};
+
+function language() {
+  return $("language-pick").value;  // english, hinglish or hindi
+}
+
+function replyLanguage() {
+  return language() === "english" ? "english" : "hinglish";
+}
+
+function showLanguage() {
+  const texts = CHIPS[replyLanguage()];
+  document.querySelectorAll(".suggestion").forEach((chip, index) => { chip.textContent = texts[index]; });
+  $("voice-lang-note").textContent = language() === "hindi"
+    ? "Voice: Hindi (hi-IN), from the Language choice above."
+    : "Voice: English and Hinglish (en-IN), from the Language choice above.";
+}
+
+if (["english", "hinglish", "hindi"].includes(localStorage.getItem("language"))) {
+  $("language-pick").value = localStorage.getItem("language");
+}
+showLanguage();
+$("language-pick").addEventListener("change", () => {
+  localStorage.setItem("language", language());
+  showLanguage();
+});
+
+// ---------- browse restaurants ----------
+// Closed by default. Opening it lists the open restaurants the search finds for this user
+// (city, diet and allergies), read again each time it opens and after every profile change.
+// To order, the user asks Genie.
+
+$("browse").addEventListener("toggle", loadBrowse);
+
+async function loadBrowse() {
+  if (!$("browse").open) return;
+  const list = $("browse-list");
+  say($("browse-message"), "Loading…");
+  try {
+    const restaurants = await api("GET", "/api/restaurants");
+    list.replaceChildren(...restaurants.map(browseRow));
+    say($("browse-message"), restaurants.length ? "" : "No restaurant fits your profile right now.");
+  } catch (error) {
+    list.replaceChildren();
+    say($("browse-message"), error.message, "error");
+  }
+}
+
+function browseRow(restaurant) {
+  const item = document.createElement("li");
+  item.className = "browse-row";
+  const name = document.createElement("span");
+  name.className = "browse-name";
+  name.textContent = restaurant.name;
+  const details = document.createElement("span");
+  details.className = "muted";
+  details.textContent = `${restaurant.cuisine} · ★ ${restaurant.rating}`;
+  item.append(name, details);
+  return item;
+}
 
 // ---------- live order tracking ----------
 
@@ -923,7 +1104,9 @@ function cancelOrder(orderId, card) {
 // ---------- start ----------
 
 async function start() {
+  showConnectBox();
   const options = await api("GET", "/api/options");
+  AREAS = options.areas;
   addProfileFields($("signup-form"), options);
   addProfileFields($("profile-form"), options);
   if (!token) return showLoggedOut();

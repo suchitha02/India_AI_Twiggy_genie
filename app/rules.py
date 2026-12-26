@@ -36,6 +36,31 @@ SYNONYMS = {
     "akhrot": ["tree_nut"], "pista": ["tree_nut"],
 }
 DIETS = {"veg", "jain", "eggetarian", "nonveg"}
+CITY_RADIUS_KM = 50  # a "use my location" spot must be this close to the chosen city's centre
+
+# Well-known areas a user can pick as their delivery spot, with an approximate centre point
+# (lat, lng). Written by hand, not from the dataset: close enough for a delivery time.
+AREAS = {
+    "Bengaluru": {"Koramangala": (12.935, 77.624), "Indiranagar": (12.971, 77.641),
+                  "Whitefield": (12.970, 77.750), "Jayanagar": (12.925, 77.593),
+                  "Electronic City": (12.845, 77.660), "Malleshwaram": (13.003, 77.570),
+                  "Hebbal": (13.035, 77.597)},
+    "Chennai": {"T. Nagar": (13.042, 80.234), "Adyar": (13.006, 80.257), "Anna Nagar": (13.085, 80.210),
+                "Velachery": (12.980, 80.218), "Mylapore": (13.034, 80.268),
+                "Sholinganallur": (12.901, 80.228), "Tambaram": (12.925, 80.127)},
+    "Delhi": {"Connaught Place": (28.632, 77.219), "Karol Bagh": (28.651, 77.190),
+              "Hauz Khas": (28.549, 77.200), "Lajpat Nagar": (28.570, 77.243), "Dwarka": (28.592, 77.046),
+              "Rohini": (28.737, 77.113), "Saket": (28.524, 77.206)},
+    "Hyderabad": {"Gachibowli": (17.440, 78.349), "Madhapur": (17.448, 78.391),
+                  "Banjara Hills": (17.416, 78.438), "Secunderabad": (17.439, 78.498),
+                  "Kukatpally": (17.485, 78.411), "Charminar": (17.361, 78.475), "Uppal": (17.405, 78.559)},
+    "Mumbai": {"Andheri": (19.119, 72.847), "Bandra": (19.060, 72.836), "Colaba": (18.907, 72.815),
+               "Dadar": (19.018, 72.843), "Powai": (19.118, 72.906), "Borivali": (19.231, 72.857),
+               "Thane": (19.218, 72.978)},
+    "Pune": {"Koregaon Park": (18.536, 73.893), "Shivajinagar": (18.531, 73.847), "Kothrud": (18.507, 73.807),
+             "Hinjewadi": (18.591, 73.739), "Viman Nagar": (18.567, 73.914), "Hadapsar": (18.501, 73.926),
+             "Baner": (18.559, 73.787)},
+}
 DIET_SYNONYMS = {"shakahari": "veg", "shakahaari": "veg"}  # Hinglish; anything else unknown is refused
 # Spice words typed as search text. Names never contain them (checked in data/), and a search
 # matches names, so they become a spice filter instead. Mild phrases are checked first:

@@ -1,4 +1,4 @@
-"""The signed-in screen: profile on the left, chat on the right, cart under the chat; options as
+"""The signed-in screen: chat on the left; cart, browse, profile on the right; options as
 rows with food marks; the tool trace as "What Genie did"; a big Confirm button."""
 import asyncio
 import shutil
@@ -21,19 +21,19 @@ def js_function(name):
     return JS[start:JS.index("\n}\n", start)]
 
 
-def test_profile_on_the_left_chat_on_the_right_cart_under_the_chat():
+def test_profile_on_the_left_browse_chat_cart_on_the_right():
     home = HTML[HTML.index('<section id="home"'):]
-    left = home[:home.index('class="card chat"')]
-    assert 'id="profile-form" class="card"' in left and 'id="chat-allergens"' in left
-    assert home.index('class="card chat"') < home.index('class="card cart"')
+    left, right = home.split('<div class="column main-column">')
+    assert left.index('id="profile-form"') < left.index('id="chat-allergens"')
+    assert 'class="card chat"' not in left and 'id="browse"' not in left and 'class="card cart"' not in left
+    assert right.index('id="browse"') < right.index('class="card chat"') < right.index('class="card cart"')
     assert ".home { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);" in CSS
-    assert ".home > .column:last-child { order: -1; }" in CSS  # on phones the chat comes first
+    assert ".home > .main-column { order: -1; }" in CSS  # on phones Browse, chat and cart come first
 
 
 def test_the_profile_card_is_always_open():
-    home = HTML[HTML.index('<section id="home"'):]
-    left = home[:home.index('class="card chat"')]  # the profile and chat-allergy cards
-    assert "<details" not in left  # no collapsible profile panel (Voice settings is in the chat card)
+    form = HTML[HTML.index('<form id="profile-form"'):HTML.index("</form>", HTML.index('<form id="profile-form"'))]
+    assert "<details" not in form  # no collapsible profile panel (Browse restaurants is its own card)
     assert "profile-panel" not in JS and "profile-panel" not in CSS
 
 

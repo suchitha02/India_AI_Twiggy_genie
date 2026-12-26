@@ -31,13 +31,10 @@ def test_the_voice_script_parses():
 def test_the_page_has_the_controls_hidden_until_the_script_checks_support():
     form = HTML[HTML.index('<form id="chat-form"'):HTML.index("</form>", HTML.index('<form id="chat-form"'))]
     assert form.index('id="voice-mic"') < form.index('type="submit"')  # next to Send
-    for id_ in ("voice-mic", "voice-settings", "voice-lang-label", "voice-read-label", "voice-note"):
+    for id_ in ("voice-mic", "voice-settings", "voice-read-label", "voice-note"):
         tag = HTML[HTML.index(f'id="{id_}"'):]
         assert tag[:tag.index(">")].rstrip().endswith("hidden"), id_
-    # English and Hinglish are heard best with en-IN, the default; hi-IN is for Hindi in Devanagari.
-    assert '<option value="en-IN" selected>English / Hinglish (en-IN)</option>' in HTML
-    assert '<option value="hi-IN">Hindi (hi-IN)</option>' in HTML
-    assert HTML.index('value="en-IN"') < HTML.index('value="hi-IN"')
+    assert 'id="voice-lang"' not in HTML  # the Language picker in the chat head sets the voice now
     assert HTML.index("/static/app.js") < HTML.index("/static/voice.js")
 
 
@@ -56,10 +53,10 @@ def test_the_input_row_is_text_box_mic_send_and_settings_are_a_closed_toggle_bel
     form = HTML[HTML.index('<form id="chat-form"'):HTML.index("</form>", HTML.index('<form id="chat-form"'))]
     assert form.index('id="chat-input"') < form.index('id="voice-mic"') < form.index('type="submit"')
     assert "voice-lang" not in form and "voice-read" not in form  # not in the input row
-    settings = HTML[HTML.index('<details id="voice-settings"'):HTML.index("</details>")]
+    settings = HTML[HTML.index('<details id="voice-settings"'):HTML.index("</details>", HTML.index('<details id="voice-settings"'))]
     assert "<summary>Voice settings</summary>" in settings and " open" not in settings.split(">")[0]
-    assert 'id="voice-lang"' in settings and 'id="voice-read"' in settings
-    assert HTML.index("</form>") < HTML.index('<details id="voice-settings"')
+    assert 'id="voice-lang-note"' in settings and 'id="voice-read"' in settings
+    assert HTML.index("</form>", HTML.index('<form id="chat-form"')) < HTML.index('<details id="voice-settings"')
 
 
 def test_nothing_is_written_on_first_load():
@@ -131,11 +128,11 @@ def test_read_aloud_is_off_until_chosen(run):
 
 
 @needs_node
-def test_en_in_is_the_default_and_an_old_saved_hi_in_is_not_kept(run):
-    assert run["saved_nothing_saved"] == "en-IN"
-    assert run["saved_old_key_hi"] == "en-IN"  # from when hi-IN also meant Hinglish
-    assert run["saved_new_key_hi"] == "hi-IN"  # a choice made with the new labels is kept
-    assert run["saved_choice"] == {"voiceLanguage": "hi-IN"}
+def test_the_language_picker_sets_the_voice(run):
+    # Hinglish in Roman letters is heard best with en-IN; Hindi uses hi-IN, for listening and speaking.
+    assert run["picked_english"] == {"listens": "en-IN", "speaks": "en-IN"}
+    assert run["picked_hinglish"] == {"listens": "en-IN", "speaks": "en-IN"}
+    assert run["picked_hindi"] == {"listens": "hi-IN", "speaks": "hi-IN"}
 
 
 def test_the_mic_is_an_inline_svg_that_draws_without_css():

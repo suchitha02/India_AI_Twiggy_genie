@@ -17,11 +17,11 @@ function element() {
 }
 
 function page() {
-  const ids = ["voice-mic", "voice-lang", "voice-read", "chat-input", "chat-form", "voice-status", "voice-note",
-               "voice-lang-label", "voice-read-label", "voice-settings"];
+  const ids = ["voice-mic", "language-pick", "voice-read", "chat-input", "chat-form", "voice-status", "voice-note",
+               "voice-lang-note", "voice-read-label", "voice-settings"];
   const els = {};
   for (const id of ids) { els[id] = element(); els[id].classList.owner = els[id]; }
-  els["voice-lang"].value = "en-IN";
+  els["language-pick"].value = "english";
   return { els, doc: { getElementById: (id) => els[id] } };
 }
 
@@ -51,7 +51,7 @@ function browser({ listen = true, speak = true, startThrows = false } = {}) {
 
 function view(els) {
   return {
-    mic_hidden: els["voice-mic"].hidden, lang_hidden: els["voice-lang-label"].hidden,
+    mic_hidden: els["voice-mic"].hidden, lang_hidden: els["voice-lang-note"].hidden,
     read_hidden: els["voice-read-label"].hidden, note_hidden: els["voice-note"].hidden,
     settings_hidden: els["voice-settings"].hidden, settings_open: Boolean(els["voice-settings"].open),
     note: els["voice-note"].textContent, status: els["voice-status"].textContent,
@@ -81,7 +81,7 @@ for (const [name, options] of Object.entries({
   const { els, doc } = page();
   const b = browser();
   setupVoice(b.win, doc);
-  els["voice-lang"].value = "hi-IN";
+  els["language-pick"].value = "hindi";
   els["voice-mic"].fire("click");
   const r = b.made[0];
   out.listening = { started: r.started, lang: r.lang, pressed: els["voice-mic"].attrs["aria-pressed"],
@@ -144,23 +144,15 @@ for (const error of ["not-allowed", "no-speech", "aborted"]) {
   out.read_aloud = { spoken: b.spoken, saved: b.win.localStorage.data.voiceRead };
 }
 
-for (const [name, saved] of Object.entries({  // the saved language choice
-  old_key_hi: { voiceLang: "hi-IN" }, new_key_hi: { voiceLanguage: "hi-IN" }, nothing_saved: {} })) {
+for (const picked of ["english", "hinglish", "hindi"]) {  // the page's Language picker sets the voice
   const { els, doc } = page();
   const b = browser();
-  Object.assign(b.win.localStorage.data, saved);
-  setupVoice(b.win, doc);
+  const voice = setupVoice(b.win, doc);
+  els["language-pick"].value = picked;
   els["voice-mic"].fire("click");
-  out[`saved_${name}`] = b.made[0].lang;
-}
-
-{  // a new choice is saved under the new key
-  const { els, doc } = page();
-  const b = browser();
-  setupVoice(b.win, doc);
-  els["voice-lang"].value = "hi-IN";
-  els["voice-lang"].fire("change");
-  out.saved_choice = b.win.localStorage.data;
+  els["voice-read"].checked = true;
+  voice.speak("Hello");
+  out[`picked_${picked}`] = { listens: b.made[0].lang, speaks: b.spoken[0].lang };
 }
 
 out.send_after_ms = SEND_AFTER_MS;

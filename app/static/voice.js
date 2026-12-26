@@ -28,9 +28,15 @@ function voiceNote(support) {
   return "Voice is not supported in this browser. Try Chrome or Edge, or type instead.";
 }
 
+// The page's Language picker sets the voice: Hindi listens and speaks hi-IN; English and Hinglish
+// use en-IN, which hears Hinglish in Roman letters best.
+function voiceLanguage(picked) {
+  return picked === "hindi" ? "hi-IN" : "en-IN";
+}
+
 function setupVoice(win, doc) {
   const el = (id) => doc.getElementById(id);
-  const mic = el("voice-mic"), lang = el("voice-lang"), read = el("voice-read");
+  const mic = el("voice-mic"), picker = el("language-pick"), read = el("voice-read");
   const input = el("chat-input"), form = el("chat-form"), status = el("voice-status"), note = el("voice-note");
   const support = voiceSupport(win);
   const store = win.localStorage;
@@ -38,13 +44,10 @@ function setupVoice(win, doc) {
   note.textContent = voiceNote(support);
   note.hidden = !note.textContent;
   mic.hidden = !support.listen;
-  el("voice-lang-label").hidden = !support.listen;
+  el("voice-lang-note").hidden = !support.listen;
   el("voice-read-label").hidden = !support.speak;
   el("voice-settings").hidden = !support.listen && !support.speak;  // closed until the user opens it
-  // A new key: under the old "voiceLang", hi-IN meant Hinglish too, so everyone starts again on en-IN.
-  if (store && store.getItem("voiceLanguage")) lang.value = store.getItem("voiceLanguage");
   read.checked = Boolean(store && store.getItem("voiceRead") === "on");
-  lang.addEventListener("change", () => store && store.setItem("voiceLanguage", lang.value));
   read.addEventListener("change", () => {
     if (store) store.setItem("voiceRead", read.checked ? "on" : "off");
     if (!read.checked && support.speak) win.speechSynthesis.cancel();
@@ -74,7 +77,7 @@ function setupVoice(win, doc) {
     if (support.speak) win.speechSynthesis.cancel();  // do not listen to our own voice
     const Recognition = win.SpeechRecognition || win.webkitSpeechRecognition;
     recognition = new Recognition();
-    recognition.lang = lang.value;
+    recognition.lang = voiceLanguage(picker.value);
     recognition.interimResults = true;
     recognition.continuous = false;
     heard = "";
@@ -118,14 +121,14 @@ function setupVoice(win, doc) {
       if (!support.speak || !read.checked || !text) return;
       win.speechSynthesis.cancel();
       const utterance = new win.SpeechSynthesisUtterance(text);
-      utterance.lang = lang.value;
+      utterance.lang = voiceLanguage(picker.value);
       win.speechSynthesis.speak(utterance);
     },
   };
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { voiceSupport, voiceNote, setupVoice, SEND_AFTER_MS };  // for the tests (node)
+  module.exports = { voiceSupport, voiceNote, voiceLanguage, setupVoice, SEND_AFTER_MS };  // for the tests (node)
 } else {
   window.voice = setupVoice(window, document);
 }

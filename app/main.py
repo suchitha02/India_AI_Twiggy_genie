@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -133,6 +134,11 @@ class ProfileEdit(BaseModel):
     city: str
     budget: int = Field(gt=0)
     address: str
+    # Optional: the spot from "Use my location". Left out, the saved spot is kept.
+    lat: float | None = Field(None, ge=-90, le=90)
+    lng: float | None = Field(None, ge=-180, le=180)
+    area: str | None = None  # or one of the city's areas from /api/options
+    use_city_centre: bool = False
 
 
 class Signup(Profile):
@@ -163,6 +169,8 @@ class Place(BaseModel):
 class ChatMessage(BaseModel):
     conversation_id: str = Field(min_length=1, max_length=100)
     message: str = Field(min_length=1, max_length=2000)
+    # The page's language picker. Optional; Genie uses it only until a message has a clear language.
+    language: Literal["english", "hinglish"] | None = None
 
 
 class ReviewPreview(BaseModel):
@@ -226,7 +234,8 @@ def options():
     with session() as s:
         cities = sorted({row.city for row in s.query(Restaurant.city)})
     diets = [d for d in ("veg", "jain", "eggetarian", "nonveg") if d in rules.DIETS]
-    return {"diets": diets, "allergens": sorted(rules.ALLERGENS), "cities": cities}
+    areas = {city: list(rules.AREAS.get(city, {})) for city in cities}
+    return {"diets": diets, "allergens": sorted(rules.ALLERGENS), "cities": cities, "areas": areas}
 
 
 @app.post("/api/eval/token", dependencies=[Depends(rate_limit)])
@@ -437,7 +446,7 @@ async def genie_chat(body: ChatMessage, user=Depends(current_user), authorizatio
     token = authorization.partition(" ")[2].strip()
     genie.claim_turn(user, body.conversation_id)  # a second message meanwhile gets a 409
     try:
-        return await genie.chat(user, token, body.conversation_id, body.message)
+        return await genie.chat(user, token, body.conversation_id, body.message, language=body.language)
     finally:
         genie.release_turn(user, body.conversation_id)
 
@@ -482,7 +491,7 @@ async def genie_chat_stream(body: ChatMessage, user=Depends(current_user), autho
     genie.claim_turn(user, body.conversation_id)  # before streaming, so "busy" is a plain 409
     events: asyncio.Queue = asyncio.Queue()
     task = asyncio.create_task(genie.chat(user, token, body.conversation_id, body.message,
-                                          on_tool=events.put_nowait))
+                                          on_tool=events.put_nowait, language=body.language))
     turn_tasks.add(task)
 
     def turn_done(_task):

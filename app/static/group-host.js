@@ -22,10 +22,11 @@ function showGroup(group) {
   $("group-pick").hidden = true;
   $("group-panel").hidden = false;
   const minutes = Math.round(group.expires_in_seconds / 60);
-  $("group-heading").textContent = `Group order from ${group.restaurant.name} (link works ~${minutes} min)`;
+  $("group-heading").textContent = `From ${group.restaurant.name} · link works for about ${minutes} min`;
   $("group-link").value = location.origin + group.link;
   $("group-items").replaceChildren(...group.items.map((item) => {
     const row = document.createElement("li");
+    row.className = "group-row";
     const text = document.createElement("span");
     text.textContent = `${item.guest}: ${item.quantity} x ${item.name}, Rs ${item.line_total}`;
     const remove = document.createElement("button");
@@ -37,7 +38,8 @@ function showGroup(group) {
     return row;
   }));
   $("group-total").textContent = group.items.length
-    ? `${group.items.length} item(s), Rs ${group.total}` : "Nobody has added anything yet.";
+    ? `${group.items.length} ${group.items.length === 1 ? "item" : "items"}, Rs ${group.total}`
+    : "Nobody has added anything yet.";
   $("group-import").disabled = !group.items.length || sending;
 }
 
@@ -104,7 +106,8 @@ $("group-import").addEventListener("click", async () => {
     try {
       const result = await api("POST", `/api/groups/${code}/import`);
       const lines = [];
-      if (result.added.length) lines.push(`Added ${result.added.length} item(s) to your cart.`);
+      const count = result.added.length;
+      if (count) lines.push(`Added ${count} ${count === 1 ? "item" : "items"} to your cart.`);
       for (const item of result.refused) lines.push(`Not added: ${item.name} (${item.guest}): ${item.why}`);
       groupSay(lines.join(" "), result.refused.length ? "error" : "success");
       await refreshCart();
